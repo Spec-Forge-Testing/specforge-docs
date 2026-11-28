@@ -37,6 +37,11 @@ file outside the naming.
 | 21 | `0021_user_presets.sql` | The table `user_presets`. |
 | 22 | `0022_analysis_preset_and_options.sql` | `analyses.preset_json`, `deadline_ms`, `max_cost_usd` and `base_url_override`. |
 | 23 | `0023_producer_note_contradicted_by_spec.sql` | `run_producer_notes` rebuilt so its `kind` CHECK admits `contradicted_by_spec`. |
+| 24 | `0024_run_identity_sessions.sql` | The table `run_identity_sessions`. |
+| 25 | `0025_endpoint_session_ending.sql` | `run_endpoint_stats.session_ending_disposition` and `session_ending_source`. |
+| 26 | `0026_producer_note_declared_login_unseeded.sql` | `run_producer_notes` rebuilt so its `kind` CHECK admits `declared_login_unseeded`. |
+| 27 | `0027_replay_inconclusive_reason.sql` | `replay_defect_verdicts.inconclusive_reason`. |
+| 28 | `0028_producer_note_seed_case_rule.sql` | `run_producer_notes` rebuilt so its `kind` CHECK admits `unresolved_rule` and `contradicted_by_its_rule`. |
 
 The tables and their columns, as the latest version leaves them, are on
 [Data model](data-model.md) and [Finding follow-up records](finding-records.md).

@@ -4,7 +4,7 @@
 refused `HANDSHAKE_REQUIRED`.
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol_version":"0.2.10"}}
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol_version":"0.2.11"}}
 ```
 
 The response carries the protocol version, the server's identity, what this
@@ -13,7 +13,7 @@ in, and the options a run can be asked for:
 
 ```json
 {"jsonrpc":"2.0","id":1,"result":{
-  "protocol_version":"0.2.10",
+  "protocol_version":"0.2.11",
   "server":{"name":"specforge-core","version":"…","frozen":false},
   "capabilities":{…},
   "catalog":{…},
@@ -93,8 +93,8 @@ keys, the effects matrix and how it is derived are on
 **The core serves a range within its own series.** A client is served when its
 `protocol_version` has the core's `major.minor` and a patch between a declared
 floor and the core's own. Each part compares as a number, never as text:
-`0.1.10` is newer than `0.1.9`. This core speaks `0.2.10` and serves `0.2.0`
-up to `0.2.10`: no `0.1.x` client is served. It always answers `hello` with its
+`0.1.10` is newer than `0.1.9`. This core speaks `0.2.11` and serves `0.2.0`
+up to `0.2.11`: no `0.1.x` client is served. It always answers `hello` with its
 own version, and a frontend ignores the keys it does not know.
 
 Anything else — another series, a patch outside the range, or a
@@ -141,8 +141,148 @@ neither. See [ADR-095](../adr/protocol.md#adr-095).
 ## Changelog
 
 The report document that `fuzz`, `replay` and `run_pipeline` answer with is
-`schema_version` 1.31. The protocol's own README holds the full entry for each
+`schema_version` 1.32. The protocol's own README holds the full entry for each
 version; the lines below are the summary.
+
+- **0.2.11** — A run reaches more of the API and reports what it found there more
+  precisely: fields of several scalar types are fuzzed as unions, each listed
+  boundary edge is sent, an endpoint that never answers is a finding, a stored
+  secret a response returns is a finding even when declared, and an analysis's
+  replay says why a verdict is inconclusive. A business rule can read the request,
+  round, count days and name one element of an array; an access policy can admit
+  several roles; a seed case names the rule it tests; and `auth` probes a resource
+  from another tenant. **Additive on the wire**: this core serves `0.2.0` up to
+  `0.2.11`. It ships with report `1.32` and the contracts kernel `0.9.0`
+  ([ADR-229](../../specforge-engine/adr/models.md#adr-229) to
+  [ADR-247](../../specforge-engine/adr/models.md#adr-247)).
+    - *Added:* invariant `unresponsive_endpoint` (category `crash`, severity
+      `high`, intrinsic) in `vocabulary.invariants` and in the `stateless`
+      variant's `invariants`, and the `truncation.reason`
+      [`endpoint_unresponsive`](vocabularies.md#truncation-reason): a `stateless`
+      endpoint whose minimal valid request, sent twice, goes unanswered within the
+      request timeout while the API answers its liveness probe is one finding, its
+      `observation.observed` the milliseconds waited, and the run goes on with the
+      other endpoints ([Endpoints that never answer](../../specforge-engine/unresponsive-endpoints.md)).
+      In a `performance` run the same hang is still `infrastructure_abort`.
+    - *Added:* [`inconclusive_reason`](vocabularies.md#inconclusive-reason) beside
+      each verdict of an analysis's replay, in the `replay` answer's
+      `replay.verdicts` and `replay.defect_verdicts`, in `get_run`'s
+      `replay.defect_verdicts` and in the report document's replay: `null` unless
+      the verdict is `inconclusive`, with two values only such a replay gives,
+      `not_sent` and `reduced_fidelity`. It is stored with the verdict, so a
+      replay opened later says it too.
+    - *Added:* a seed case may name the business rule it tests, in `rule`; the
+      request that sends it judges that rule first. On adopting a model's
+      contract, a `rule` no single rule answers to is dropped, with a
+      `producer_notes[]` entry of `kind`
+      [`unresolved_rule`](vocabularies.md#producer-note-kind), and a case the input
+      rule it names decides against what it expects is left out, with one of
+      `kind` `contradicted_by_its_rule`
+      ([Grounding a model's rules](../grounding.md#seed-cases)).
+    - *Added:* `grounds.downgraded` `pattern_on_transformed`: a model's input rule
+      whose pattern the quoted code matches only against the field transformed is
+      `assumed`, noted `unverified_quote`, and its `origin` is kept
+      ([Grounding a model's rules](../grounding.md#pattern-on-transformed)).
+    - *Added:* when the identities declare tenants, `auth` probes an
+      `authenticated` endpoint acting on a resource the run creates from another
+      tenant: a success is an `access_control` finding with `rule_id`
+      `tenant_isolation` and `observation.expected` keys `creator`, `tenant` and
+      `caller_tenant`, `unverified` or `refuted` by its controls, never `confirmed`
+      ([Tenant isolation](../../specforge-engine/tenant-isolation.md)). Without
+      two tenants sharing a role, no such probe is sent.
+    - *Added:* a business rule's `field_ref` may read the sent request,
+      `"source": "request"`, in a `response_invariant`; it is judged only on a
+      request sent as declared that poisons nothing, and an observed value read
+      from it is keyed `request:<path>` in `observation.observed`
+      ([Business rules](../../specforge-engine/business-rules.md#request)).
+    - *Added:* the rule node `round` (`value`, `digits` `0` to `12`, default `0`),
+      half to even, which leaves a tie undecided; and `-` between two ISO 8601
+      moments of one shape (two dates, two date-times without a zone, or two with
+      one), which gives the days from the right one to the left one, and leaves
+      the rule undecided between moments of different shapes
+      ([Business rules](../../specforge-engine/business-rules.md#arithmetic)).
+    - *Added:* a field path of a business rule, a seed case or an attack hint may
+      name an array element by its index (`lines.0.quantity`, or
+      `lines[0].quantity`, which the core reads as the same path)
+      ([Field addressing](../../specforge-engine/field-addressing.md#indexes)).
+    - *Added:* `observation.expected.roles`, a list, in an `access_control`
+      finding of a `role_only` policy: the roles any one of which admits a caller.
+      `observation.expected.role` is still sent when the policy names exactly one
+      role, and is absent when it names several
+      ([ADR-247](../../specforge-engine/adr/models.md#adr-247)).
+    - *Changed:* `unjudged_because`
+      [`no_expectation`](vocabularies.md#unjudged-reason), first in
+      `vocabulary.unjudged_reasons`: a seed case sent that expects no outcome says
+      so, where it was `null`; its `judged_against_expects` stays `false`.
+    - *Changed:* a field declared as a union of scalars, a scalar `anyOf` or an
+      OpenAPI 3.1 list of scalar types (`"type": ["number", "string"]`), is fuzzed
+      as that union: its values are drawn from every branch, its invalid values
+      break every branch, and a value of it, in a request or a response, conforms
+      when some branch takes it
+      ([Fields of several types](../../specforge-engine/scalar-unions.md)). An
+      endpoint with such a list of types is explored, where it counted `excluded`
+      with a `reason` starting `unsupported schema construct`; an `anyOf` types
+      its field. A list naming a type that is no scalar (`["string", "object"]`),
+      and `oneOf`, keep their reading.
+    - *Changed:* in a `stateless` run, the `boundary` phase first sends, as fixed
+      requests, the boundary edges listed for each field: each field's outermost
+      edges first, then inward, the fields in turn, up to half of the phase's
+      examples, dealt across the identities' passes so each is sent once. Each
+      edge is set on the simplest valid request, or on the simplest valid draw
+      holding the field; a field no draw holds is left to the drawn examples. The
+      rest of the phase is drawn, and the phase sends as many requests as its
+      budget ([Requests](../../specforge-engine/requests.md#boundary-edges)).
+    - *Changed:* `==` and `!=` between a list or an object and a scalar other than
+      `null` leave the rule undecided, where they read as unequal. A
+      `semantic_property` finding recorded on such a comparison no longer
+      reproduces on a replay: its rule is left undecided.
+    - *Changed:* a business rule compares and aggregates (`sum`, `avg`, `min`,
+      `max`) numeric texts as the numbers they spell, and leaves undecided an
+      equality between two spellings of one amount (`"747.0"` and `"747.00"`). A
+      `semantic_property` finding recorded on two such texts read as unequal no
+      longer reproduces on a replay.
+    - *Changed:* a `role_only` access policy names `required_roles`, a list any one
+      of which admits a caller; a contract written with the single
+      `required_role` is still read, as a list of one. `unprobed_reason`
+      `required_role_unheld` is set when no declared identity holds any of them.
+    - *Changed:* `sensitive_data_exposure` also reports a stored secret, such as a
+      password hash or a private key, that a `2xx` of an endpoint declaring a
+      response returns, declared in its schema or not, as a non-empty text not
+      made only of mask characters (`****`, `xxxx`), under the rule
+      `stored_secret.response.<key>`; `vocabulary.invariants` says so in its
+      `summary` ([Secrets in responses](../../specforge-engine/secrets-in-responses.md)).
+    - *Changed:* a `replay` or a `replay_finding` whose identity's declared login
+      the target refuses answers [`IDENTITY_REJECTED`](errors.md#identity-rejected)
+      with a `login_*` `cause`, as a run does, not `EXECUTION_FAILED`.
+    - *Changed:* in a `stateless` run, the final round of the operations that end
+      the session gives each of them to one live identity, round-robin, when no
+      live identity can renew its credential once more: none declares a login, or
+      each that does has been retired or used up its renewals by the time that
+      operation is reached. When the one an operation fell on is only refused
+      access (`401` or `403`) over its first five examples there, the next live
+      identity sends the rest of them, judged alike
+      ([Operations that end the session](../../specforge-engine/session-endings.md#spread)).
+    - *Changed:* the operation a `credential_lost` event names in `after`, and a
+      retired identity's `suspect`, is the last write that succeeded before the
+      credential died on an operation known to end the session, under any
+      identity; only when there is none, the last that succeeded under that
+      identity, then under any.
+    - *Changed:* the inference prompt asks for response rules, refusal transitions,
+      seed cases that name their rule, and the access policy the authorization code
+      enforces under every profile; with the kernel's vocabulary, this moves the
+      contract cache's key, so each cached contract is inferred once more
+      ([The contract cache](../inference.md#the-contract-cache)).
+
+- **Report 1.32** — Additive; it ships with protocol `0.2.11`. Adds the invariant
+  `unresponsive_endpoint`, the `truncation.reason` `endpoint_unresponsive`, and
+  `inconclusive_reason` on each entry of `replay.verdicts` and
+  `replay.defect_verdicts`; a report written before `1.32` has none. Adds the
+  `producer_notes[].kind` values `unresolved_rule` and `contradicted_by_its_rule`,
+  the `grounds.downgraded` value `pattern_on_transformed`, the `unjudged_because`
+  value `no_expectation`, the `access_control` rule `tenant_isolation` with its
+  `expected` keys `creator`, `tenant` and `caller_tenant`, and the `request:` keys
+  of a business rule's `observed`. A `role_only` finding's `expected` carries
+  `roles`, a list, and still `role` when the policy names exactly one.
 
 - **0.2.10** — A run looks after each identity's session: it checks every
   credential before its first request, tells when one dies mid-run, logs an

@@ -1,13 +1,13 @@
 # Data model
 
-Storage keeps its data in nineteen SQLite tables, built by its [migrations](migrations.md). This
-page covers the fourteen of the run hierarchy, the contract cache and the saved presets; the five a finding gathers
+Storage keeps its data in twenty SQLite tables, built by its [migrations](migrations.md). This
+page covers the fifteen of the run hierarchy, the contract cache and the saved presets; the five a finding gathers
 after its run are on [Finding follow-up records](finding-records.md). Storage exposes each one
 as a frozen pydantic record. A record's fields are exactly its table's columns, in order: the
 repository derives its column list from the record, and a test compares that list with the
 columns SQLite reports. So each table below documents the schema and the record at once.
 
-Twelve tables form the project → analysis → run hierarchy drawn below. Two stand outside
+Thirteen tables form the project → analysis → run hierarchy drawn below. Two stand outside
 it: [`inferred_contracts`](#inferred_contracts), the cache of the contracts the inference
 producer already paid for, keyed by what determines the prompt, and
 [`user_presets`](#user_presets), the presets a user saved.
@@ -25,6 +25,7 @@ erDiagram
     analysis_endpoints |o--o{ findings : "located at"
     runs ||--o{ run_producer_exclusions : "drops"
     runs ||--o{ run_producer_notes : "notes"
+    runs ||--o{ run_identity_sessions : "watches"
     runs ||--o{ replay_defect_verdicts : "rules on"
     findings ||--o{ replay_defect_verdicts : "ruled by"
     analyses |o--o{ artifacts : "recipe files"
@@ -47,7 +48,7 @@ touches them.
   serialized JSON, and its record field says so. Storage never parses it.
 - **A missing fact is NULL.** `run_endpoint_stats` never stores an empty JSON list or object.
 - **No secondary indexes.** Only those SQLite creates for primary keys and UNIQUE constraints.
-- **Booleans are integers.** `is_original`, `critical`, `compressed`, `replay_request_recorded`, `from_cache`: `0`/`1`, a `bool` in the record.
+- **Booleans are integers.** `is_original`, `critical`, `compressed`, `replay_request_recorded`, `from_cache`, `retired`, `suspect_marked`: `0`/`1`, a `bool` in the record.
 
 ## Tables
 
@@ -237,9 +238,13 @@ field, a [`LatencyRecord`](#value-objects), sampling only requests that reached 
 | `requests_refused` | INTEGER | yes | — | This endpoint's `requests` answered `401` or `403`, refusing their credentials (only on an endpoint that requires authentication); NULL on a row stored before version 20. |
 | `contract_usage` | TEXT | yes | — | JSON object of what the endpoint's contract gave and what the run did with each item; NULL when the contract gave none. |
 | `consumer_values` | TEXT | yes | — | JSON object of where a stateful consumer found its values and why some went unsent; NULL outside a stateful run. |
+| `session_ending_disposition` | TEXT | yes | — | What the run did with an endpoint taken for one that ends the caller's session: `last`, `skip` or `keep` ([`ends_session`](../core/protocol/vocabularies.md#ends-session)); NULL when nobody said it does, and on a row stored before version 25. |
+| `session_ending_source` | TEXT | yes | — | Who said it ends the session: `user`, `model`, or `assumed` from its name; NULL exactly when `session_ending_disposition` is. |
 
 Constraints: `UNIQUE (run_id, analysis_endpoint_id)`; `findings_llm_suspicions` and `requests_shrink` not negative (CHECK); `requests_refused` NULL or between `0` and `requests` (CHECK); `truncation_detail` only with a
-`truncation_reason`; `held_back_by` and `held_back_via` [paired](#paired-columns). A cancellation before the endpoint started is the run's cut, not its own.
+`truncation_reason`; `held_back_by` and `held_back_via` [paired](#paired-columns);
+`session_ending_disposition` and `session_ending_source` each CHECK in its three values, and
+both set or both NULL, enforced by the schema alone. A cancellation before the endpoint started is the run's cut, not its own.
 
 ### `findings` — `FindingRecord` { #findings }
 
@@ -331,14 +336,43 @@ run's [`producer_notes`](../core/protocol/run-detail.md#producer-notes).
 | `run_id` | INTEGER | no | — | The run (`runs.id`). |
 | `method` | TEXT | no | — | HTTP method, e.g. `GET`. |
 | `path` | TEXT | no | — | URL path, e.g. `/api/v1/users`. |
-| `kind` | TEXT | no | — | What happened, one of the [fourteen kinds](#closed-vocabularies). |
+| `kind` | TEXT | no | — | What happened, one of the [seventeen kinds](#closed-vocabularies). |
 | `subject` | TEXT | no | — | What was lost: a model's answer, a rule, a field, a keyword. |
 | `detail` | TEXT | no | — | Why it was lost. |
 | `from_cache` | INTEGER | no | `0` | `1` when the note came with a contract served from the cache. |
 
 Constraints: `run_id` is `ON DELETE CASCADE`; `kind` CHECK in its
-[fourteen values](#closed-vocabularies); `from_cache` CHECK in `0`/`1`. An index on
+[seventeen values](#closed-vocabularies); `from_cache` CHECK in `0`/`1`. An index on
 `run_id` serves a run's lookup.
+
+### `run_identity_sessions` — `RunIdentitySessionRecord` { #run_identity_sessions }
+
+What each valid identity's credential went through over a run: one row per identity, in the
+order the run declared them, written with the run in the same transaction. No credential value
+is kept, and endpoints are the engine's `{METHOD}:{path}` ids. The core reads them back as the
+run's [`identities`](../core/protocol/vocabularies.md#run-identities).
+
+| Column | Type | Null | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `id` | INTEGER | no | — | Primary key, assigned by the database; the order the identities were declared in. |
+| `run_id` | INTEGER | no | — | The run (`runs.id`). |
+| `label` | TEXT | no | — | The identity's label, unique within the run. |
+| `standing` | TEXT | no | — | What the check before the run found: `accepted` or `unchecked`. |
+| `unchecked_reason` | TEXT | yes | — | Why the credential went in unchecked: `no_witness`, `no_credentials` or `target_unanswered`; NULL exactly when `standing` is `accepted`. |
+| `witness_endpoint_id` | TEXT | yes | — | The endpoint of the identity's witness as it stood at the end of the run; NULL without one. |
+| `retired` | INTEGER | no | `0` | `1` when the run retired the identity. |
+| `suspect_endpoint_id` | TEXT | yes | — | The operation suspected of ending its session; NULL when none is suspected. |
+| `suspect_identity` | TEXT | yes | — | The identity that sent the suspect; NULL exactly when `suspect_endpoint_id` is. |
+| `suspect_marked` | INTEGER | no | `0` | `1` when the suspect was already known to end the session. |
+| `renewals` | INTEGER | no | `0` | Times the run logged the identity in again. |
+| `session_requests` | INTEGER | no | `0` | Requests sent under it to check its credential, never counted as the run's. |
+
+Constraints: `UNIQUE (run_id, label)`; `run_id` is `ON DELETE CASCADE`; `standing` CHECK in
+`IDENTITY_STANDINGS` and `unchecked_reason` in `UNCHECKED_REASONS`, both also checked by
+`create()` ([closed vocabularies](#closed-vocabularies)); `unchecked_reason` NULL exactly when
+`standing` is `accepted`, `suspect_identity` NULL exactly when `suspect_endpoint_id` is,
+`retired` and `suspect_marked` in `0`/`1`, and both counts not negative (CHECK). An index on
+`run_id` serves a run's lookup. The table exists from version 24.
 
 ### `replay_defect_verdicts` — `ReplayDefectVerdictRecord` { #replay_defect_verdicts }
 
@@ -354,9 +388,12 @@ reads them instead of its report.
 | `run_id` | INTEGER | no | — | The replay (`runs.id`). |
 | `finding_id` | INTEGER | no | — | The confirmed finding of the recorded run it rules on (`findings.id`). |
 | `verdict` | TEXT | no | — | The replay's [verdict](../core/protocol/vocabularies.md#replay-verdicts): `present`, `possibly_resolved` or `inconclusive`. |
+| `inconclusive_reason` | TEXT | yes | NULL | Why the verdict is `inconclusive`, one of the nine values of `REPLAY_INCONCLUSIVE_REASONS` ([inconclusive reason](../core/protocol/vocabularies.md#inconclusive-reason)); NULL for any other verdict, and on a row stored before version 27. |
 
 Constraints: `UNIQUE (run_id, finding_id)`; both foreign keys `ON DELETE CASCADE`;
-`verdict` CHECK in the three values of `REPLAY_VERDICTS`, enforced by the schema alone. An
+`verdict` CHECK in the three values of `REPLAY_VERDICTS`, enforced by the schema alone;
+`inconclusive_reason` CHECK in the values of `REPLAY_INCONCLUSIVE_REASONS`, and set only
+when `verdict` is `inconclusive`, enforced by the schema alone. An
 index on `finding_id` serves a finding's lookup.
 
 ### `artifacts` — `ArtifactRecord` { #artifacts }
@@ -446,7 +483,7 @@ The retention outcomes (`ReclaimOutcome`, `OrphanScan`, `CollectOutcome`) are de
 
 ## Closed vocabularies { #closed-vocabularies }
 
-Six columns accept only a closed set of values. Each set is exported from `storage` as a
+Eight columns accept only a closed set of values. Each set is exported from `storage` as a
 tuple and enforced twice: by a CHECK in the schema, and by the repository's `create()`, which
 raises a typed error before the INSERT ([ADR-080](adr/repositories.md#adr-080)).
 
@@ -456,17 +493,25 @@ raises a typed error before the INSERT ([ADR-080](adr/repositories.md#adr-080)).
 | `runs.oracle_scope` | `ORACLE_SCOPES` | `contract`, `contract_free` | `InvalidOracleScopeError` |
 | `analysis_endpoints.disposition` | `ENDPOINT_DISPOSITIONS` | `targeted`, `excluded`, `filtered`, `reached_by_transition` | `InvalidDispositionError` |
 | `run_producer_exclusions.disposition` | `PRODUCER_EXCLUSION_DISPOSITIONS` | `schema_only`, `withheld` | `InvalidDispositionError` |
-| `run_producer_notes.kind` | `PRODUCER_NOTE_KINDS` | `reasked`, `invalid_rule`, `unknown_field`, `unbound_bundle`, `unfollowable`, `undeclared_echo`, `incoherent_keyword`, `superseded_by_enum`, `invalid_seed_case`, `path_parameter`, `empty_seed_case`, `assumed_over_declared`, `unverified_quote`, `contradicted_by_spec` | `InvalidProducerNoteKindError` |
+| `run_producer_notes.kind` | `PRODUCER_NOTE_KINDS` | `reasked`, `invalid_rule`, `unknown_field`, `unbound_bundle`, `unfollowable`, `undeclared_echo`, `incoherent_keyword`, `superseded_by_enum`, `invalid_seed_case`, `path_parameter`, `empty_seed_case`, `assumed_over_declared`, `unverified_quote`, `contradicted_by_spec`, `declared_login_unseeded`, `unresolved_rule`, `contradicted_by_its_rule` | `InvalidProducerNoteKindError` |
+| `run_identity_sessions.standing` | `IDENTITY_STANDINGS` | `accepted`, `unchecked` | `InvalidIdentityStandingError` |
+| `run_identity_sessions.unchecked_reason` (when set) | `UNCHECKED_REASONS` | `no_witness`, `no_credentials`, `target_unanswered` | `InvalidUncheckedReasonError` |
 | `findings.rule_basis` (when set) | `RULE_BASES` | `stated`, `assumed` | `InvalidRuleBasisError` |
 
 `findings.request_origin` takes the three values of `REQUEST_ORIGINS` (`drawn`, `witness`,
-`seeded`), enforced by the schema's CHECK alone, as `replay_defect_verdicts.verdict` is.
+`seeded`), enforced by the schema's CHECK alone, as `replay_defect_verdicts.verdict` is. So
+are `run_endpoint_stats.session_ending_disposition`, in the values of `SESSION_DISPOSITIONS`
+(`last`, `skip`, `keep`), and `session_ending_source`, in those of `SESSION_ENDING_SOURCES`
+(`user`, `model`, `assumed`).
 
 What each value means to a reader: [run status](../core/protocol/vocabularies.md#run-status),
 [oracle scope](../core/protocol/vocabularies.md#oracle-scope), [coverage](../core/protocol/vocabularies.md#coverage),
 [producer exclusion disposition](../core/protocol/vocabularies.md#producer-exclusion-disposition),
 [producer note kind](../core/protocol/vocabularies.md#producer-note-kind),
-[grounds](../core/protocol/run-detail.md#grounds).
+[grounds](../core/protocol/run-detail.md#grounds),
+[identity standing](../core/protocol/vocabularies.md#identity-standing),
+[unchecked reason](../core/protocol/vocabularies.md#unchecked-reason),
+[ends session](../core/protocol/vocabularies.md#ends-session).
 
 ## Paired columns { #paired-columns }
 

@@ -132,6 +132,10 @@ register_profile(
 ```
 
 A profile whose `text` has a blank label or summary raises `RegistrationError`.
+A profile whose contract type adds keywords also sets `allowed_fields_for_union`,
+what a [union of scalars](scalar-unions.md#the-contract) may carry under it:
+`ALLOWED_FIELDS_FOR_UNION` by default, `ALLOWED_FIELDS_FOR_UNION_HACKER` beside
+`ALLOWED_FIELDS_BY_TYPE_HACKER`.
 
 The core has to know the new strategy too: its `StrategyKind` and its LLM
 profile ([Adding a strategy](strategies.md#adding-a-strategy)).
@@ -268,6 +272,13 @@ declare the rest of a phase's traits:
 | `leaves_replace_whole` | an object's leaf variants stand in for the object's own candidates (`boundary`) |
 | `plain_fallback` | a part with no field to poison still draws the phase, every field varied at once and unjudged (`mutation`) |
 | `spares_reserved_headers` | the phase never varies a header the credentials or the transport own (`mutation`) |
+
+A poisoning phase whose candidates sample a finite list can also register that list
+as `edges`, a callable from the contract to the values in order (`boundary_edges`
+for `boundary`); `edges_for(phase, contract)` reads it. The compiler publishes the
+list of the phase `EDGE_PHASE` names (`boundary`, `strategy_compiler/constants.py`) on
+`CompiledRequestPart.boundary_edges`, and a `stateless` run sends each of those values
+once ([Requests](requests.md#boundary-edges)); only that phase's list is published.
 Read the wire from `context.zone_wire` and offer only values the wire can tell
 apart from a valid one: on a text wire every value is text, and `None` is the
 parameter left out ([ADR-117](adr/compiler.md#adr-117)). The input-validation

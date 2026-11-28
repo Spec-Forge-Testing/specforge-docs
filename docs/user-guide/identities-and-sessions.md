@@ -6,7 +6,8 @@ what Spec Forge does with their credentials: how an identity can log itself in,
 how the run checks and watches each credential, what it does with the operations
 that end a session, and what you see in the report. The rest of the identities
 file (`role`, `tenant`, `credential = "invalid"`) is in the
-[core REPL reference](cli-reference.md#commands).
+[core REPL reference](cli-reference.md#commands); what `tenant` lets an `auth` run
+probe is on [Tenant isolation](../modules/specforge-engine/tenant-isolation.md).
 
 ## Let an identity log in { #login }
 
@@ -98,8 +99,10 @@ witness again.
   and goes on with the new token (**renewed**).
 - The witness is refused and the identity cannot log in: the run **retires** it
   and sends nothing more under it, in any mode. It names the operation it
-  suspects ended the session: that identity's last successful write before the
-  `401`s, or any identity's when it made none.
+  suspects ended the session: the last successful logout, revocation or other
+  operation it takes for a session ending before the `401`s, whoever sent it;
+  else that identity's last successful write, or any identity's when it made
+  none.
 
 A client watching the run sees a `credential_lost` event for each renewal and
 retirement. When every identity is retired, the run stops exploring and ends
@@ -143,8 +146,14 @@ sends it, not `allow_side_effects`. The details are on
 !!! warning "Fixed tokens and the final round"
     An identity whose credential is a fixed header in `[identities.headers]` cannot
     be renewed. Once an operation of the final round ends its session, that
-    identity is retired, and the other operations of that round may go unexplored;
-    the run says so with `credentials_lost` and `endpoints_unreached`. Declare a
+    identity is retired. When no live identity can be logged in again (none
+    declares a `login`, or each that does was retired or used up its renewals), a
+    `stateless` run gives each operation of that round to one identity, in turn, so
+    two fixed identities explore two such operations. An identity that gets only
+    `401` or `403` over its first five examples at its operation hands the rest of
+    them to the next live identity, without adding requests. With more operations
+    than identities, or in another mode, the rest of the round may go unexplored,
+    and the run says so with `credentials_lost` and `endpoints_unreached`. Declare a
     `login` for the identity, and the run logs it in again and explores them. The
     run's own advice for `identities_retired` reads: *"Declare how each retired
     identity logs in so the run renews its session, or mark the operation the run

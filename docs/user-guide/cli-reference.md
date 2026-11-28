@@ -470,6 +470,16 @@ unexpectedly.
     one need no tenant. Without tenants, the cross is between identities, as
     described below.
 
+    Tenants also let `--mode auth` probe an `authenticated` endpoint that acts on
+    a resource the run creates: the first identity of one tenant creates it, and
+    each identity of another tenant **with the same `role`** asks for it (only the
+    first one on a write). A `2xx` is an access-control finding under the rule
+    `tenant_isolation`, reported **unverified**, to review, unless the anonymous
+    request or an invalid credential got the same resource, or the same answer
+    came back for another id, which refutes it. Declare the same `role` on the
+    identities you want crossed this way. See
+    [Tenant isolation](../modules/specforge-engine/tenant-isolation.md).
+
     Instead of a fixed token, an identity may declare how it logs in, in an
     `[identities.login]` table; the run logs it in before its first request and
     again whenever its token dies mid-run:
@@ -531,17 +541,19 @@ unexpectedly.
     identities against each endpoint's access policy and flags a `2xx` a caller
     should not have obtained (a cross-identity or anonymous read of an owner's
     resource, a success without the required role on a role-restricted endpoint,
-    an anonymous success on an authenticated endpoint, or a success under an
-    invalid credential on an authenticated endpoint). `auth` needs
+    an anonymous success on an authenticated endpoint, a success under an
+    invalid credential on an authenticated endpoint, or, with tenants declared, a
+    success of another tenant's identity on an authenticated resource). `auth` needs
     `--identities` and a contract producer — `--contracts <dir>` — whose contracts
     declare an `access` policy; an endpoint with no `access`, or a `public` one, is
     never sent, and the run needs at least one **valid** identity. On an
     `owner_only` endpoint the owner is the first valid identity declared; when
     the identities declare a `tenant`, only the identities of another tenant
     cross it, besides the anonymous request and any invalid identity. A
-    `role_only` endpoint is sent under every identity that does not declare its
-    required role, and once anonymously; it needs at least one identity declaring
-    exactly that role, or the run stops before its first request.
+    `role_only` endpoint may admit several roles: it is sent under every identity
+    that declares none of them, and once anonymously; it needs at least one
+    identity declaring exactly one of them, or it is left unprobed with
+    `required_role_unheld`.
     `--latency-sla-ms` is refused with any other mode than `performance`.
 
     `--concurrency-steps <n,n,...>` turns a performance run into a **concurrency

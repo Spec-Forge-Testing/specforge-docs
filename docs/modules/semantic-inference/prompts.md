@@ -182,6 +182,24 @@ the expression grammar, it tells the model which input rules to state as an
   than the description states, only the description's rule is stated: the gap is
   what the fuzzer's check finds.
 
+It also asks for a `response_invariant` for each relation the route's code sets
+up in what it returns, and only those:
+
+- an arithmetic between fields of the result (a total that is the sum of its
+  parts, a subtotal plus its tax, a quantity times a price), under a `round` when
+  the code rounds it;
+- a bound on what it returns: no more items than the page size asked for, a value
+  the code caps;
+- a relation between what was sent and what comes back, the request field read
+  with `"source": "request"`: no more than the amount asked for, the amount sent
+  times a rate the code applies, a created record returning a field as sent.
+
+A response rule reads a request field only through that source, and a
+conditional rule only when the response carries the field that decides it or the
+request sends it. The grammar lists the `round` node, its `digits` read off the
+kernel, and says that `-` between two ISO 8601 dates or date-times gives the days
+between them ([Business rules](../specforge-engine/business-rules.md)).
+
 A body field is named by its dotted path as the request body schema shapes it
 (`booking.end` when the body is wrapped in `booking`). The partial gives one
 worked example per property class. The operation's `summary` and `description`
@@ -193,9 +211,22 @@ visible to it.
 treats any method but `GET`, `HEAD` or `OPTIONS` as a write and holds it out of the
 load modes.
 
+### The transitions
+
+`section_transitions.j2` teaches the `transitions` section. Besides the follow-ups
+that must succeed, it asks for the refusals the state implies: when the code refuses
+an action in the state the endpoint leaves the resource in (cancel what was already
+shipped, pay twice, confirm what was deleted), that action is a follow-up whose
+`expected_statuses` hold the refusal status the code returns.
+
 ### The access policy
 
-`section_access.j2` teaches the `access` section. When the code's rejection names
+`section_access.j2` teaches the `access` section. The policy is read from the code
+that authorizes the call, the same under every profile: an endpoint that serves a
+resource only to the caller who created it is `owner_only` under the `qa` profile
+and the `security` one alike. A `role_only` policy lists, in `required_roles`,
+every role the code admits, each once, spelled as the guard compares it. When the
+code's rejection names
 the owner while its check compares a role (`if user.role != "member"`, rejecting
 with "only the author of a post may edit it"), the message says who may call, and
 the model gives `owner_only`, not `role_only`.
@@ -219,6 +250,11 @@ only the database creates) and, optionally, `expects`:
   checks something else). That gap is what the case finds;
 - a case that expects acceptance sets every value within its field's declared
   constraints.
+- a case that puts one business rule to the test names it in `rule`, the rule's
+  `id`, and its values keep that rule when it expects `accepted` and break it when
+  it expects `rejected`; the model is told to work the rule out on the values, since
+  a case its own rule contradicts is dropped
+  ([Grounding a model's rules](../core/grounding.md#seed-cases)).
 
 How the engine sends and judges the cases is on
 [ADR-203](../specforge-engine/adr/findings.md#adr-203).
@@ -260,9 +296,10 @@ value the kernel rejects, nor miss one it adds.
 | `schema_keywords` | `SchemaProperty`'s fields, by their JSON Schema alias where there is one |
 | `attack_profiles`, `criticalities`, `sensitivities`, `zones`, `access_policies`, `property_classes` | the members of `AttackFamily`, `Criticality`, `Sensitivity`, `Zone`, `AccessPolicy`, `PropertyClass` |
 | `expression_kinds` | the `kind` discriminator of each `PropertyExpression` node |
-| `binary_operators`, `aggregation_functions`, `logical_operators` | the literals of `BinaryOperator`, `AggregationFunction`, `LogicalOperator` |
+| `binary_operators`, `aggregation_functions`, `logical_operators`, `reference_sources` | the literals of `BinaryOperator`, `AggregationFunction`, `LogicalOperator`, `ReferenceSource` |
 | `risk_score` | the `ge`/`le` bounds of `EndpointRisk.risk_score` |
 | `aggressiveness`, `mutation_depth` | the `ge`/`le` bounds of `EndpointAttack`'s fields |
+| `rounding_digits` | the `ge`/`le` bounds of `Rounding.digits` |
 
 The bounds are `IntegerBounds(minimum, maximum)`. The kernel's models are
 described in [Contracts](../contracts/index.md).

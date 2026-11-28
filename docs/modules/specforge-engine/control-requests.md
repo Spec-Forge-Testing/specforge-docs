@@ -43,7 +43,7 @@ keeps meeting its schema.
 | Character classes | Alphanumeric first; hexadecimal when the wider class breaks the schema. |
 | `uuid` | Rotates, and keeps its version and variant positions. |
 | `date`, `date-time`, `time`, `uri`, `uri-reference`, `hostname`, `ipv4`, `ipv6` | Never rotate: the syntax would survive, but the order, clock or address would not. |
-| `enum`, a binary `format`, composed schemas | Never rotate. |
+| `enum`, a binary `format`, composed schemas, a [union of scalars](scalar-unions.md#judging) | Never rotate. |
 | Steps | `CONTROL_ROTATIONS` (3) steps, tried in turn while each is rejected like the reproduction. |
 
 ## What "free" means { #free-values }

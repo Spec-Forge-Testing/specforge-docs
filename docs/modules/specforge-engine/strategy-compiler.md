@@ -177,8 +177,10 @@ One property is the exception: `json_schema` is the single raw
 `model_dump(by_alias=True, exclude_none=True)`. It is used in exactly two
 places — the zone's documentation schema (`build_zone_schema`) and the
 `hypothesis-jsonschema` fallback for constructs the compiler does not build
-directly (`anyOf`, `oneOf`, `allOf`, `$ref`, or a field that declares neither a
-`type` nor an `enum`). The contract carries `required` as a boolean on each field,
+directly (`oneOf`, `allOf`, `$ref`, an `anyOf` that is no union of scalars, or a
+field that declares neither a `type`, a union nor an `enum`). A union of scalars
+is read through `SchemaView.branches` and `SchemaView.declared_types`, and each
+phase builds it from its branches ([Fields of several types](scalar-unions.md#phases)). The contract carries `required` as a boolean on each field,
 where JSON Schema spells it as a list on the parent object, so the fallback drops
 that boolean at every depth (`properties`, `items`, `additionalProperties`,
 `allOf`, `oneOf`, `anyOf`) before it hands the schema over: a required field with
@@ -207,7 +209,11 @@ poisoned. `poisoning_strategy(contract, phase, context=...)` returns the phase's
 candidates, and the zone or body compiler unwraps the drawn candidate into the
 field's value and the `ZoneDraw`'s `attack_family`. A phase whose source draws
 bare values registers it through `untagged(source)`, which wraps each value as a
-candidate of no family. `poisoning_phases(phases, contract_types)` is the subset
+candidate of no family. A phase whose candidates sample a finite list may also
+register it as `edges`; the compiler publishes the `boundary` phase's
+(`EDGE_PHASE`) for each field it poisons on `CompiledRequestPart.boundary_edges`,
+as `FieldEdges(path, values)`, and a `stateless` run sends each value once
+([Requests](requests.md#boundary-edges)). `poisoning_phases(phases, contract_types)` is the subset
 of `phases` with candidates for at least one of the types. Both resolve by MRO,
 like `build` ([ADR-124](adr/compiler.md#adr-124),
 [ADR-126](adr/compiler.md#adr-126)). A phase's `build` still draws bare values:
@@ -391,6 +397,7 @@ stays with `boundary` and `invalid`.
 | `MUTATION_OVERFLOW_FIELD_SIZE` | 4096 | the overflow field in a mutated object |
 | `DEFAULT_MUTATION_DEPTH` | 1 | mutation depth when no context sets it |
 | `SEED_SHARE_PERCENT` | 20 | the percent of valid draws taken from the spec's seeds |
+| `UNION_NUMERIC_SHARE_PERCENT` | 70 | the percent of a union's valid draws its first numeric branch takes |
 
 ## String values and the alphabets
 
@@ -466,7 +473,10 @@ a parameter's `examples` map into the list ([ADR-112](adr/models.md#adr-112)).
 `build_valid_strategy` is a weighted union with no hidden weights: a roll in
 `0..99` below `SEED_SHARE_PERCENT` (20) draws a deep copy of one seed, any other
 roll draws from the schema (`build_unseeded_valid_strategy`). Seeds are trusted as
-written, never filtered through the schema. The phases that reuse the valid builder
+written, never filtered through the schema's constraints; only its type is
+checked, and a seed of a [union of scalars](scalar-unions.md#judging) passes when
+some branch's type takes it. The
+phases that reuse the valid builder
 — `mutation` and `semantic` on a base contract — inherit the seeds, and so do the
 fields a poisoning phase leaves valid; a poisoned field in `boundary`, `invalid`
 or `attack` never seeds.

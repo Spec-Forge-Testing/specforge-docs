@@ -65,15 +65,15 @@ missing here belongs to another module:
 | File | Area | Covers |
 | --- | --- | --- |
 | [foundations.md](foundations.md) | package-wide | Exceptions, the root constants, naming |
-| [models.md](models.md) | models | Vocabularies, the contract package and its dialect, the boundary DTOs, field paths |
+| [models.md](models.md) | models | Vocabularies, the contract package and its dialect, a field of several scalar types, the boundary DTOs, field paths and the indexes a rule may name, a response rule that reads the request, a policy of several roles and the single role kept beside them |
 | [api.md](api.md) | facade / policy | What `run` takes, what the facade exports, how input is validated |
 | [compiler.md](compiler.md) | strategy_compiler | How a field becomes a strategy, which leaves of a body are poisoned, and how mutation and mass assignment reach them |
-| [engine.md](engine.md) | engine | Requests and their intent, oracles, findings, counters, runners, replay |
+| [engine.md](engine.md) | engine | Requests and their intent, oracles, findings, counters, runners, replay, rounding and dates in a rule |
 | [measurement.md](measurement.md) | measurement | How the default numbers are measured and set, what an inferred contract adds, and how what a producer's contract gives is funded and accounted for |
-| [findings.md](findings.md) | findings | How a finding is classified, what it observed, when a value provably breaks its contract, how findings are told apart, refuted, left unverified and redacted, when one is an LLM suspicion, how a seed case and a latency finding are judged, and how an accepted write is re-sent to confirm it |
+| [findings.md](findings.md) | findings | How a finding is classified, what it observed, when a value provably breaks its contract, how findings are told apart, refuted, left unverified and redacted, when one is an LLM suspicion, how a seed case and a latency finding are judged, how an accepted write is re-sent to confirm it, and a stored secret a response returns |
 | [strategies.md](strategies.md) | strategies | What a strategy decides, the oracles it opts into, the traits each runner declares, and how what a run can find is derived |
-| [runners.md](runners.md) | runners | How far each runner reaches: what a stateful pass draws, how a consumer gets its values, when the run stops and how it tells defects apart, how a sequence is re-sent and replayed, the later echo, the stateless run corpus, refuting a whole-request rejection, the resilience base request and its confirmation, provisioning a resource, links into reserved headers |
-| [sessions.md](sessions.md) | sessions | How a credential is checked and watched, how a declared login is renewed, what a run does with the operations that end a session, how the secrets it knows stay out of what it keeps, and what it confirms once an identity is lost |
+| [runners.md](runners.md) | runners | How far each runner reaches: what a stateful pass draws, how a consumer gets its values, when the run stops and how it tells defects apart, how a sequence is re-sent and replayed, the later echo, the stateless run corpus, refuting a whole-request rejection, the resilience base request and its confirmation, provisioning a resource, links into reserved headers, an endpoint that never answers, a resource probed from another tenant, the boundary edges sent once each |
+| [sessions.md](sessions.md) | sessions | How a credential is checked and watched, how a declared login is renewed, what a run does with the operations that end a session, how the secrets it knows stay out of what it keeps, what it confirms once an identity is lost, which write it suspects, who explores the final round, and when an identity it refuses hands an operation over |
 
 ## Full index
 
@@ -252,3 +252,18 @@ missing here belongs to another module:
 | [ADR-226](sessions.md#adr-226) | sessions | An operation that ends the session runs last, or never when the project says so, and the project's word outranks the model's and the names' |
 | [ADR-227](sessions.md#adr-227) | sessions | The run withholds every secret it knows from what it reads, and a login's secret travels as a reference resolved only on the wire |
 | [ADR-228](sessions.md#adr-228) | sessions | A finding is never re-sent under a retired identity, and one that rests on refused re-sends is unverified, not flaky |
+| [ADR-229](models.md#adr-229) | models | A field of several scalar types is one contract with a branch per type, and invalid means invalid for every branch |
+| [ADR-230](models.md#adr-230) | models | A rule, a seed and a hint may name an array element by its index, and a key alone still maps over every element |
+| [ADR-231](engine.md#adr-231) | engine | A numeric string is compared and aggregated as a number, and two spellings of one amount leave equality undecided |
+| [ADR-232](findings.md#adr-232) | findings | A stored secret a response returns is a finding even when its schema declares it |
+| [ADR-233](runners.md#adr-233) | runners | An endpoint whose minimal valid request hangs twice at a live target is one finding and its own cut |
+| [ADR-235](sessions.md#adr-235) | sessions | The suspect of a lost credential is a session-ending write first, whoever sent it |
+| [ADR-236](sessions.md#adr-236) | sessions | When no identity can renew, each operation of the final round is explored by one identity, in turn |
+| [ADR-237](models.md#adr-237) | models | A response rule reads the request through a source on its reference, judged only on a request sent as declared |
+| [ADR-238](engine.md#adr-238) | engine | A rule rounds a number exactly, and leaves a tie undecided |
+| [ADR-239](engine.md#adr-239) | engine | A rule subtracts two dates of one shape in days, and leaves equality between a container and a value undecided |
+| [ADR-240](runners.md#adr-240) | runners | An authenticated resource is probed from another tenant of the same role, and a success stands unverified unless its controls refute it |
+| [ADR-241](models.md#adr-241) | models | A role-only policy names the roles any one of which admits a caller |
+| [ADR-245](sessions.md#adr-245) | sessions | A final-round identity only refused access hands its operation to the next live identity |
+| [ADR-246](runners.md#adr-246) | runners | A stateless run sends each listed boundary edge of each field once, before it draws |
+| [ADR-247](models.md#adr-247) | models | An access finding of a single-role policy carries `role` beside `roles` |

@@ -116,10 +116,21 @@ order:
    A business rule must name fields the endpoint declares. A bare name the model
    wrote for a nested body field (`end` for `booking.end`) is resolved to the one
    declared path that ends in it; a name two paths end in stays as written and
-   fails the check. An attack hint (`attack.field_hints`) whose `zone.field` path
+   fails the check. A path may name one element of an array by its index
+   (`lines.0.quantity`; `lines[0].quantity` is written dotted), and a key on an
+   array names that field in every element
+   ([Field addressing](../specforge-engine/field-addressing.md#indexes)). An attack
+   hint (`attack.field_hints`) whose `zone.field` path
    names no field of the projected request is left out with a `producer_notes[]`
    entry of kind [`unknown_field`](protocol/vocabularies.md#producer-note-kind),
-   and the contract is adopted with its other hints.
+   and the contract is adopted with its other hints. A response rule's reference
+   to the request (`"source": "request"`) must name a field the request declares
+   ([Business rules](../specforge-engine/business-rules.md#request)).
+
+On a model's contract, adoption also decides what each rule rests on and holds
+each seed case to the rule it names: a rule the model called stated and the core
+cannot back is taken as assumed, and a case its own rule contradicts is left out
+([Grounding a model's rules](grounding.md)).
 
 A contract that passes all three replaces the endpoint's definition for the run,
 and the run keeps it with its results. A failure leaves an entry in
@@ -166,6 +177,15 @@ shapes the prompt:
 An edit to the traced code, the spec, a template, the kernel or the model moves
 the key, and the next run infers again. A stored entry the current kernel cannot
 parse counts as absent and is replaced.
+
+!!! note "Contracts inferred again after an upgrade"
+    A release that edits the prompt's templates or adds to the kernel's vocabulary
+    moves every key at once. The release with protocol `0.2.11` does both: the
+    prompt asks for response rules, refusal transitions, seed cases that name their
+    rule and the access policy the authorization code enforces, and the kernel adds
+    a request source, the `round` node and `required_roles`. Each endpoint's
+    contract is inferred, and paid for, once more on its next run with the
+    inference producer; `estimate_inference` prices it before you approve.
 
 | Control | Effect |
 | --- | --- |

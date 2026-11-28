@@ -390,7 +390,7 @@ OracleVerdict` — and precedence is a named `IntEnum` value, never a magic gap
 | `MASS_ASSIGNMENT` (400) | `mass_assignment` | a 2xx that echoes an undeclared body key the request poisoned, at any depth, with the value sent, under an object that admits no extra keys (non-terminal) |
 | `SEMANTIC` (410) | `semantic_property` | a 2xx that breaks a declared business rule (non-terminal) |
 | `INFORMATION_DISCLOSURE` (420) | `information_disclosure` | a non-2xx whose body shows a [leak marker](disclosure.md#markers) outside the echo of what the request sent; a poisoned request cites its field, any other the whole request (non-terminal) |
-| `SENSITIVE_DATA_EXPOSURE` (430) | `sensitive_data_exposure` | a 2xx, to a poisoned request or under a declared body schema, that carries a secret-looking key the object holding it does not declare (non-terminal) |
+| `SENSITIVE_DATA_EXPOSURE` (430) | `sensitive_data_exposure`, `stored_secret_exposure` | a 2xx, to a poisoned request or under a declared body schema, that carries a secret-looking key the object holding it does not declare; and a 2xx of an endpoint that declares a response that returns a stored secret, declared or not ([Secrets in responses](secrets-in-responses.md)); both report `sensitive_data_exposure` (non-terminal) |
 | `INPUT_VALIDATION` (440) | `input_validation` | a 2xx to a request whose poisoned field was sent provably outside its declared schema (non-terminal) |
 | `REFLECTED_PAYLOAD` (450) | `reflected_payload` | an HTML response that echoes the active payload of a reflecting family (`REFLECTING_FAMILIES`: `xss`, `injection`, `sql_injection`) unescaped (non-terminal) |
 | `CONTRACT_COMPLETENESS` (460) | `contract_completeness` | a 400 or 422 to an unpoisoned request that provably conforms to its declared contract, or to a poisoned one whose value [only an inferred rule forbids](witnesses.md) (non-terminal) |
@@ -547,13 +547,13 @@ The `semantic_property` oracle judges the business rules the contract declares f
 the endpoint, and only these — it is **dormant** on an endpoint that declares none,
 and silent outside a
 2xx (a rule speaks about what a successful call promised, not about a rejection).
-Each rule carries a closed expression tree of six node kinds (the kernel's
-`SemanticProperty`); the oracle picks the value the rule is judged against by the
-rule's `PropertyClass`:
+Each rule carries a closed expression tree of eight node kinds (the kernel's
+`SemanticProperty`; the vocabulary is on [Business rules](business-rules.md)); the
+oracle picks the value the rule is judged against by the rule's `PropertyClass`:
 
 | Property class | Judged against |
 |---|---|
-| `RESPONSE_INVARIANT` | the response body |
+| `RESPONSE_INVARIANT` | the response body; a reference with `source` `request` reads the sent request, only when it was sent as declared and poisoned nothing ([Business rules](business-rules.md#request)) |
 | `INPUT_CONSTRAINT` | the flattened request the server accepted — path parameters, body keys, query and headers in one namespace |
 
 The flattened request is one shared function, `flatten_input_scope(body, query,
@@ -584,20 +584,29 @@ alongside the URL (`RequestBlueprint.path_params`), so a rule over `PATCH
 that cites the declared rule. Values URL normalization would drop — `""`, `.`, `..`
 — are filtered by the compiler, so an unsendable request never becomes a finding.
 
-`evaluator.py` walks the tree with a `functools.singledispatch` over the six node
+`evaluator.py` walks the tree with a `functools.singledispatch` over the eight node
 kinds — never `eval`, so nothing the LLM authored is executed. A field reference
 is a dotted lookup that is **transparent through arrays**: `items.price` over a
-list of objects yields the list of prices. Evaluation is total: a lookup that
+list of objects yields the list of prices. An index names one element instead:
+`items.0.price` is the first item's price, and an index past the end of the list
+is undetermined ([ADR-230](adr/models.md#adr-230)). Evaluation is total: a lookup that
 misses, a type-invalid operation (arithmetic on a bool, a division by zero, a
-comparison of unlike types) or an aggregation over a non-list yields the
-`UNDETERMINED` sentinel rather than raising.
+comparison of unlike types, `==` or `!=` between a list or an object and a
+scalar) or an aggregation over a non-list yields the `UNDETERMINED` sentinel rather
+than raising. `round` rounds exactly and leaves a tie undetermined, and `-` between
+two ISO 8601 dates of one shape gives days
+([Business rules](business-rules.md#arithmetic)).
 
 **A numeric string is a number.** Many APIs send an amount as text (`"19.90"`).
 A string that spells a finite decimal number (an optional sign, digits, an
-optional fraction and exponent) takes part in arithmetic and ordering as a
-`Decimal`, so `total == price * quantity` is decided when `price` travels as
-`"19.90"`. Two such strings compared with `==` or `!=` stay strings; a number
-compared with a numeric string compares as numbers. A `+` of two numeric strings
+optional fraction and exponent) takes part in arithmetic, ordering and the
+aggregations `sum`, `avg`, `min` and `max` as a `Decimal`, so `total == price *
+quantity` is decided when `price` travels as `"19.90"`, and `max(lines.amount)` is
+the largest amount, not the last in text order. Two such strings compared with
+`==` or `!=` stay strings, unless they spell one value two ways (`"747.0"` and
+`"747.00"`): then the comparison is undetermined, never a finding
+([ADR-231](adr/engine.md#adr-231)). A number compared with a numeric string
+compares as numbers. A `+` of two numeric strings
 is ambiguous — the rule may mean the sum or the concatenation — so it keeps both
 readings: `==` over it holds when either reading is equal, `!=` fails only when
 both are, a further `+` of a numeric string keeps both readings, and any other
@@ -756,30 +765,36 @@ through `check_response(..., access_expectation=)` — it never reads
 never fires it. On an expectation, it fires when the response is a success and
 the caller is one the policy excludes: for `owner_only`, an identity that is not
 the owner (`identity_label != owner_label`) or an anonymous request; for
-`authenticated`, an anonymous request **or** an identity whose label is in the
+`authenticated`, an anonymous request, an identity whose label is in the
 expectation's `invalid_labels` (a declared-invalid credential the target should
-have rejected); for `role_only`, any caller at all. The caller is read from
+have rejected), **or** any caller of an expectation carrying a `tenant_crossing`,
+which the planner builds only for an identity of another tenant than the resource's
+creator ([Tenant isolation](tenant-isolation.md)); for `role_only`, any caller at
+all. The caller is read from
 `result.request.identity_label`, and an absent label is the anonymous case.
-`invalid_labels` is only accepted on an `authenticated` expectation; the model
-rejects it under any other policy.
+`invalid_labels` and `tenant_crossing` are only accepted on an `authenticated`
+expectation; the model rejects them under any other policy. A safe read across
+tenants answered with an empty body (none, `""`, `[]`, `{}`) is no finding.
 
 The `role_only` rule is unconditional because the oracle cannot see roles: they
 live on the run's `ExecutionConfig`, not on the response context. The planner is
 what decides — it only ever crosses identities that lack the required role, plus
-the anonymous request — so an expectation carrying `required_role` already means
+the anonymous request — so an expectation carrying `required_roles` already means
 "this caller was not entitled", and a 2xx contradicts it. The per-policy checks
 are a table keyed by `AccessPolicy`; `public` has no entry because an
 `AccessExpectation` refuses to be built for it.
 
 The verdict is `InvariantViolation.ACCESS_CONTROL`, **non-terminal**, and names
 the enforced policy as its `ViolatedRule` id (`owner_only`, `role_only` or
-`authenticated`) with a description spelling out the crossing — "identity 'alice'
-read a resource owned by 'bob'", "identity 'alice' succeeded without the required
-role 'admin'", "an anonymous request succeeded on an endpoint requiring role
+`authenticated`), or `tenant_isolation` for a caller of another tenant, with a
+description spelling out the crossing — "identity 'alice' read a resource owned by
+'bob'", "identity 'alice' succeeded without the required role 'teller' or
+'manager'", "an anonymous request succeeded on an endpoint requiring role
 'admin'", "an anonymous request succeeded on an endpoint requiring
-authentication", or "identity 'alice' succeeded with an invalid credential". A
-`role_only` description names the caller and the required role, never the caller's
-own role: the `identity_label` already points back into the user's identities
+authentication", "identity 'alice' succeeded with an invalid credential", or
+"identity 'bob' of tenant 'globex' reached a resource identity 'alice' created in
+tenant 'acme'". A `role_only` description names the caller and the required roles,
+never the caller's own role: the `identity_label` already points back into the user's identities
 file.
 
 The oracle sits at precedence 25, before the business rule and every
@@ -920,9 +935,12 @@ maintains the abort counters. The concurrent sends are gathered with
 before the first error is raised again.
 
 A valid pass opens with its **minimal request**: `plan_passes` stores the simplest
-payload of the pass's strategy as `Pass.minimal_payload`, and the driver runs it
-as an explicit `@example` that takes one place of the pass's share
-([ADR-115](adr/compiler.md#adr-115)). A poisoning phase no zone of the endpoint can
+payload of the pass's strategy in `Pass.examples`, and the driver runs it as an
+explicit `@example` that takes one place of the pass's share
+([ADR-115](adr/compiler.md#adr-115)). In a `stateless` run, a `boundary` pass opens
+the same way with its share of the endpoint's **listed edges**, each sent once
+across the identities and taking at most half of the phase
+([Requests](requests.md#boundary-edges)). A poisoning phase no zone of the endpoint can
 poison is not planned at all.
 
 **What a pass leaves unspent funds the next pass of its identity.** Hypothesis
@@ -940,18 +958,28 @@ identities that phase's split left with zero examples — lands on the endpoint'
 stats ([ADR-142](adr/engine.md#adr-142)); `starved_identities` is the union of the
 phases' `starved`.
 
+**A final-round pass may hand its operation over.** At an operation of a
+`stateless` final round that one identity explores alone, `fuzz` also takes the
+identities that may take it over (`choose_relays`), and a `Relay` decides who sends
+each pass. When the sender's first `RELAY_AFTER_EXAMPLES` (5) examples there got
+answers and every one refused it access, the pass stops, and the rest of its share
+and every later pass go to the next live identity, judged alike. `settle` counts
+what the pass handed over as relayed, never pending, so the operation sends no more
+than it planned ([Operations that end the session](session-endings.md#hand-over)).
+
 **One stop signal crosses the `@given` boundary.** When folding decides the pass
 must stop, it sets a `Cut` on the shared state and raises a single
 `StopExplorationError` (`specforge_engine.exceptions`), which unwinds cleanly out
 of Hypothesis's machinery to the carried `Cut` — no ad-hoc exception per abort
-reason ([ADR-034](adr/engine.md#adr-034)). A pass stops for one of four reasons,
+reason ([ADR-034](adr/engine.md#adr-034)). A pass stops for one of five reasons,
 each a `TruncationReason`:
 
 | Reason | Trips when |
 |---|---|
 | `DEADLINE_EXCEEDED` | the endpoint's `deadline_ms` elapsed before a batch |
-| `INFRASTRUCTURE_ABORT` | `MAX_INFRA_FAILURES` target failures, not all of them judged failures, target still answering a probe |
+| `INFRASTRUCTURE_ABORT` | `MAX_INFRA_FAILURES` target failures, not all of them judged failures, target still answering a probe, and no control request settling them ([Findings](findings.md#states)) |
 | `TARGET_DOWN` | those failures, and a liveness probe confirms the target is down |
+| `ENDPOINT_UNRESPONSIVE` | those failures were timeouts, and the endpoint's minimal valid request timed out twice while the target answered a probe: one `unresponsive_endpoint` finding ([Endpoints that never answer](unresponsive-endpoints.md)); the run goes on with the next endpoint |
 | `GENERATION_EXHAUSTED` | a phase never produced a single generatable candidate |
 
 The target failures are `TARGET_FAILURE_CATEGORIES`: `timeout`, `availability`

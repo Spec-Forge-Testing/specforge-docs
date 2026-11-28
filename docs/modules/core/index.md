@@ -141,7 +141,7 @@ The package targets Python 3.11+. Installation and the test suite are in
 ```bash
 specforge                      # the interactive REPL (the team's testing surface)
 specforge --serve              # serve the protocol until EOF or `shutdown`
-specforge --protocol-version   # 0.2.10
+specforge --protocol-version   # 0.2.11
 ```
 
 ## Read more
@@ -152,6 +152,8 @@ specforge --protocol-version   # 0.2.10
   reads them.
 - [Inference](inference.md) — how a run produces its contracts with a model:
   adoption, the cache, approval and the spend cap.
+- [Grounding a model's rules](grounding.md) — what a model's rule rests on, when
+  it is taken as assumed, and how a seed case is held to the rule it names.
 - [Protocol](protocol/index.md) — the wire the shipped client drives the core
   over: framing, envelopes, events, errors, operations and fixtures.
 - [Decision records](adr/index.md) — why the core is shaped this way.

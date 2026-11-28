@@ -105,3 +105,60 @@ A field with evidence in the code reaches the valid phase with a value the handl
 accepts; a field without evidence gets none. The agent-neutral fallback stays
 free of the rule. The edit moves the prompt fingerprint and invalidates cached
 contracts once.
+
+---
+
+## ADR-244 — The prompt asks for the rules a response must keep, the refusals a state implies, and the access policy the authorization code enforces { #adr-244 }
+
+**Status:** accepted · `prompts/templates/partials/section_semantic_properties.j2`, `prompts/templates/partials/section_transitions.j2`, `prompts/templates/partials/section_seed_cases.j2`, `prompts/templates/partials/section_access.j2`, `prompts/vocabulary.py`
+
+### Context
+
+Asked what a request must keep, a model gives rules about the request: bounds,
+formats, a field that requires another. The defects of a business API are as often in what it
+answers: a total that is not the sum of its lines, a page longer than asked, a
+payout above the amount requested, an order that can be cancelled after it shipped.
+The vocabulary can say these (a response rule reads the request, a number is
+rounded, two dates subtract), and a prompt that does not ask for them gets none.
+An access section that does not say the policy is a fact of the code, the same under
+every profile, lets one endpoint get two policies under the two framings, and a
+policy of one role has no room for a guard that admits several.
+
+### Decision
+
+**Ask for response rules.** The business-rules section asks for a
+`response_invariant` for each relation the route's code sets up in what it returns:
+an arithmetic between fields (under a `round` when the code rounds), a bound on what
+it returns, and a relation between what was sent and what comes back, the request
+field under `"source": "request"`. Only a relation the code sets up or a docstring
+promises. It lists the `round` node with its digit bounds and says what `-` gives
+between two dates; both read off the kernel, like every closed set of the prompt.
+
+**Ask for the refusal a state implies.** The transitions section asks, when the code
+refuses an action in the state the endpoint leaves the resource in (cancel what
+shipped, pay twice, confirm what was deleted), for that action as a follow-up with
+the refusal status the code returns.
+
+**Ask seed cases to name their rule and agree with it.** A case may give `rule`, and
+its values must keep the rule when it expects acceptance and break it when it
+expects rejection; the model is told a contradicted case is dropped.
+
+**Read the policy from the authorization code, under every profile.** The access
+section says to read the policy from the code that authorizes the call whatever
+testing the rest of the prompt asks for: an endpoint that serves a resource only to
+its creator is `owner_only` in both profiles, and `role_only` lists every role the
+code admits, in `required_roles`.
+
+### Rejected
+
+- **A separate prompt for response rules.** It doubles the cost of every endpoint
+  for rules the same reading of the code gives.
+- **Asking for every plausible relation.** A relation the code does not set up is a
+  guess, and a broken guess is a finding on a healthy endpoint.
+
+### Consequences
+
+A model's contract carries rules about the response and refusal transitions, and its
+cases name the rule they test. The edit moves the prompt fingerprint, and with the
+kernel's new vocabulary, every cached contract is inferred once more on its
+endpoint's next run with a producer.

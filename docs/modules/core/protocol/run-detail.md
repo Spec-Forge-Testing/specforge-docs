@@ -30,8 +30,8 @@ reads the run, and only `get_run` answers it.
 | `findings_llm_suspicions_covered` | The suspicions a confirmed defect of the run already covers: the entries of `llm_suspicions` whose [`covered_by`](#covered-suspicions) is not `null`. Counted when the report is built or `get_run` reads the run, never stored; always `0` in a replay. Not on a run's row in `list_runs`. |
 | `findings_collapsed` | Occurrences left unshrunk because a faithful representative of their signature stands for them. |
 | `findings_flaky` | Occurrences shrinking tried and could not reproduce a second time: not findings, and not distinct defects. |
-| `findings_unverified` | Occurrences never tried (the run ended first, or the search had no candidate) or whose control request could not judge them; in a stateful run, what the step controls left unjudged; in `auth`, every finding only a contract can judge. |
-| `findings_refuted` | Occurrences whose minimal request reproduced while its control request showed the same signal, so the input was not the cause; `0` where no control is sent. |
+| `findings_unverified` | Occurrences never tried (the run ended first, or the search had no candidate) or whose control request could not judge them; in a stateful run, what the step controls left unjudged; in `auth`, every finding only a contract can judge, and each caller of another tenant its controls did not refute ([Tenant isolation](../../specforge-engine/tenant-isolation.md#controls)). |
+| `findings_refuted` | Occurrences whose minimal request reproduced while its control request showed the same signal, so the input was not the cause; in `auth`, each caller of another tenant its controls refuted; `0` where no control is sent. |
 | `requests_shrink` | Requests sent while shrinking, and while `resilience` confirms its server errors; each entry of `endpoints` carries its share, and the entries add up to it ([below](#requests-shrink)). |
 | `stateful_chains` | Producer chains a `stateful` consumer sent inside its step that put at least one request on the wire, the shrink's not counted; `null` outside a `stateful` run. |
 | `contract_items` | Every endpoint's [`contract_usage.summary`](#contract-usage) summed, in the same shape; `null` when no endpoint's contract (the spec's, plus a producer's when there is one) gave the run anything. |
@@ -170,7 +170,7 @@ an intrinsic invariant, or a contract inferred without grounds.
 | --- | --- |
 | `basis` | `stated` (the code, the operation or the author states the rule) or `assumed` (the model assumed it from what the field means) |
 | `quote` | The text the model quoted for it; `null` for a rule it called assumed |
-| `downgraded` | Why a rule is taken as `assumed`: `no_quote` (it quoted nothing), `quote_not_found` (the quote is not in what the model was shown) `quote_unrelated` (a keyword's quote names neither its field, in the quote or in the function or spec pointer it was found in, nor its value), `contradicted_by_seed` (a seed case of the same model contract that expects acceptance breaks the rule; the case is downgraded with it) or `contradicted_by_bounds` (a seed case that expects rejection keeps every bound its own contract declares); `null` otherwise. A business rule, an access policy and a seed case are never `quote_unrelated` |
+| `downgraded` | Why a rule is taken as `assumed`: `no_quote` (it quoted nothing), `quote_not_found` (the quote is not in what the model was shown) `quote_unrelated` (a keyword's quote names neither its field, in the quote or in the function or spec pointer it was found in, nor its value), `pattern_on_transformed` (the code quoted for an input rule's pattern matches it against the field transformed, trimmed, upper-cased or otherwise normalized, never as it is sent; its `origin` is kept), `contradicted_by_seed` (a seed case of the same model contract that expects acceptance breaks the rule; the case is downgraded with it) or `contradicted_by_bounds` (a seed case that expects rejection keeps every bound its own contract declares); `null` otherwise. A business rule, an access policy and a seed case are never `quote_unrelated`. When each applies is on [Grounding a model's rules](../grounding.md#downgraded) |
 | `origin` | Where the quote, or the rule, is written: `{kind: "code", file, function, start_line, end_line}` (lines counted from 1, `file` relative to the analysis' tree), `{kind: "spec", pointer}` (a JSON Pointer into the operation the model was shown), `{kind: "fixture", file, pointer}`, or `null` |
 
 `inspect_finding_source` answers `rule_source` (`{file, function, start_line,
@@ -233,8 +233,10 @@ and whether it was retired (`Yes, after POST /auth/logout sent by alice`).
 **`endpoints[].ends_session`** says whether the run took the endpoint for an
 operation that ends the caller's session, what it did with it and who said so
 ([`ends_session`](vocabularies.md#ends-session)). A retired identity's `suspect`
-carries `marked: true` when that operation was already known to end the session.
-A suspect not marked is the operation to declare under `sessions.operations`.
+carries `marked: true` when that operation was already known to end the session:
+the run suspects such an operation first, whoever sent it. A marked suspect calls
+for a declared login rather than another entry; a suspect not marked is the
+operation to declare under `sessions.operations`.
 
 ## Shrink requests and stateful values { #requests-shrink }
 
@@ -319,7 +321,7 @@ nothing gave the endpoint an item, and for a run stored before it was kept. None
 | --- | --- |
 | `fixed_cap` | The cap on the items the endpoint sends as given, in modes that send them; `null` elsewhere |
 | `dropped_before_run` | The items the producer lost before the run, by `kind`: one per `producer_notes[]` entry that loses an item. A rule lost counts once, as `rule_case` |
-| `items[]` | Each item: `kind`, `subject` and `detail` name it (a rule case's rule id and side, a keyword's field and keyword, a field seed's field and position, a transition's follow-up); `grounds` (`{basis, downgraded}`, `null` for an item no rule grounds); `sends`, `identities` and `phases` say how it was sent; `judged_against_expects` and `unjudged_because` for a seed case; `unexercised`, `null` when exercised, else `{reason, detail}` |
+| `items[]` | Each item: `kind`, `subject` and `detail` name it (a rule case's rule id and side, a keyword's field and keyword, a field seed's field and position, a transition's follow-up); `grounds` (`{basis, downgraded}`, `null` for an item no rule grounds); `sends`, `identities` and `phases` say how it was sent; `judged_against_expects` and `unjudged_because` for a seed case (`no_expectation` for one sent that expects no outcome); `unexercised`, `null` when exercised, else `{reason, detail}` |
 | `summary` | `{given, dropped_before_run, exercised, unexercised}`; `given` is always `dropped_before_run` + `exercised` + every count of `unexercised`, keyed by reason |
 
 An item is exercised when at least one of its requests got an answer that did not
@@ -380,7 +382,7 @@ stored with them: part of them is never published.
 | Field | What it holds |
 | --- | --- |
 | `judged` | The same object as the `replay` answer's `replay.judged`: `oracle_scope` (as [`run.oracle_scope`](vocabularies.md#oracle-scope)), `recorded_defects`, `present`, `possibly_resolved` and `inconclusive`. `recorded_defects` counts the recorded run's confirmed findings, one per phase a defect was confirmed in, not distinct defects. |
-| `defect_verdicts` | One per confirmed finding of the recorded run, in the order the `replay` answer gave them: `finding_id` (the confirmed finding it rules on, an integer), `method`, `path`, `status_code`, `invariant_violated`, `rule_id` and `identity_label` as that finding was stored, and `verdict` (`present`, `possibly_resolved` or `inconclusive`). |
+| `defect_verdicts` | One per confirmed finding of the recorded run, in the order the `replay` answer gave them: `finding_id` (the confirmed finding it rules on, an integer), `method`, `path`, `status_code`, `invariant_violated`, `rule_id` and `identity_label` as that finding was stored; `verdict` (`present`, `possibly_resolved` or `inconclusive`); and [`inconclusive_reason`](vocabularies.md#inconclusive-reason), why it is `inconclusive`, `null` for any other verdict and for a verdict stored before its reason was kept. |
 
 ```json
 "replay": {
@@ -389,7 +391,7 @@ stored with them: part of them is never published.
   "defect_verdicts": [
     {"finding_id": 41, "method": "POST", "path": "/articles", "status_code": 500,
      "invariant_violated": "not_a_server_error", "rule_id": null, "identity_label": null,
-     "verdict": "present"}]}
+     "verdict": "present", "inconclusive_reason": null}]}
 ```
 
 The `replay` answer and the report document's `replay.defect_verdicts` carry

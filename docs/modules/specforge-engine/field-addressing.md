@@ -216,6 +216,37 @@ or else the outermost array on the way, or else the field itself. A leaf under a
 optional object is restored with that object whole, so the control is a valid
 request, and an element is never duplicated against `uniqueItems`.
 
+## A rule, a seed or a hint names an element { #indexes }
+
+A producer's contract names fields by the same dotted path, and may name one
+element of an array by its index ([ADR-230](adr/models.md#adr-230)):
+
+| Path in a rule, a seed case or an attack hint | Names |
+| --- | --- |
+| `lines.quantity` | `quantity` in **every** element of `lines`: a rule reads the list of quantities, which an aggregation such as `sum` takes |
+| `lines.0.quantity` | `quantity` in the **first** element only |
+| `lines[0].quantity`, `body.lines[0].quantity` | the same: the core writes a bracketed index as a dotted one |
+
+An index is a decimal segment with no leading zero (`0`, `12`), and it is an index
+only where the schema declares an array; on an object, `0` is a key. The core
+checks the whole path against the declared properties and elements
+(`names_declared_field`, `core/.../services/fuzz/projection/field_names.py`): a path
+off the schema (`lines.0.ghost`, `lines[*].quantity`, an index into an object
+that declares no such key) is left out with a `producer_notes[]` entry of kind
+`unknown_field`.
+
+Each reader applies the index its way:
+
+- **A rule** resolves it in the value it judges (`resolve_path`,
+  `runtime/oracles/semantic/resolution.py`). An index past the end of the array
+  leaves the rule undecided, never a finding.
+- **A seed case** writes its value at that element of a draw that holds a place
+  for it (`DeclaredSchemas.indexed`, `runtime/fuzzers/stateless/seed_sends.py`). The
+  values of one case that fall in one zone are written on one draw together, so
+  `lines.0.quantity` and `lines.0.price` land in the same element.
+- **An attack hint** marks the element's schema. An array declares one schema for
+  all its elements, so the hint reaches that field in every element.
+
 ## Known limits
 
 - **Mass assignment counts one finding per key.** A server that echoes every

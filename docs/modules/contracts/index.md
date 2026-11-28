@@ -58,8 +58,11 @@ from specforge_contracts import (
 
 The expression-tree node types behind `SemanticProperty` (`FieldReference`,
 `LiteralExpression`, `BinaryOperation`, `LogicalCombination`, `Conditional`,
-`Aggregation`, and the `PropertyExpression` union) live in
-`specforge_contracts.semantic`.
+`Aggregation`, `RegexMatch`, `Rounding`, and the `PropertyExpression` union),
+with `ReferenceSource` (the `source` a `FieldReference` may read from) and
+`MAX_ROUNDING_DIGITS` (12), live in `specforge_contracts.semantic`. What each node
+means when a rule is judged is on
+[Business rules](../specforge-engine/business-rules.md).
 
 `EndpointContract` holds the routing identity (`method`, `path_url`) plus two
 kinds of content, each with its own wire dialect:
@@ -70,8 +73,9 @@ kinds of content, each with its own wire dialect:
 | `risk` | `EndpointRisk` | How critical and sensitive the endpoint is: score, criticality, sensitivity, auth surface, write operation, external side effects; the last two are `null` when not judged, which the safety guard reads differently from `false` | snake_case, no alias |
 | `attack` | `EndpointAttack` | Where to focus, which fields are sensitive, how hard (`aggressiveness`, `mutation_depth`), and the per-field hints in `field_hints` keyed by `zone.field` (`FieldAttack`) — each hint carries the payload families (`attack_profiles`) for that field | snake_case, no alias |
 | `transitions` | `TransitionInvariant` | What a follow-up request must observe after this endpoint succeeds: expected statuses, echoed fields, trigger statuses | snake_case, no alias |
-| `semantic_properties` | `SemanticProperty` | Business rules as a closed expression tree of six node kinds discriminated by `kind` | snake_case, no alias |
-| `access` | `EndpointAccess` | Who may call the endpoint (`policy`: `public` / `authenticated` / `owner_only` / `role_only`); for `owner_only`, the `owner_bundle` naming the state-link bundle the endpoint consumes whose producing identity is the owner; for `role_only`, the `required_role` a caller must hold | snake_case, no alias |
+| `semantic_properties` | `SemanticProperty` | Business rules as a closed expression tree of eight node kinds discriminated by `kind`; a `field_ref` of a response rule may read the request with `"source": "request"` | snake_case, no alias |
+| `access` | `EndpointAccess` | Who may call the endpoint (`policy`: `public` / `authenticated` / `owner_only` / `role_only`); for `owner_only`, the `owner_bundle` naming the state-link bundle the endpoint consumes whose producing identity is the owner; for `role_only`, the `required_roles`, any one of which admits a caller | snake_case, no alias |
+| `seed_cases` | `SeedCase` | At most `MAX_SEED_CASES` (20) exact requests to send: an `id`, a `description`, the `values` by field, optionally the outcome it `expects` (`accepted` or `rejected`) with its `grounds`, and the `rule`, the `id` of the business rule it puts to the test | snake_case, no alias |
 
 The rule behind the two dialects: a word that exists in JSON Schema is spelled
 the way JSON Schema spells it; a word that is Spec Forge's own is snake_case and
@@ -79,15 +83,17 @@ has no alias, so `riskScore` is a hallucination, not an alternative spelling.
 Per-field attack hints live in `attack.field_hints`, never inside a
 `SchemaProperty`, which keeps the schema fragments pure JSON Schema.
 
-The five Spec Forge sections are **optional**: a producer that knows nothing
+The six Spec Forge sections are **optional**: a producer that knows nothing
 beyond the schema still emits a valid contract, and an unset section is absent
 from the wire.
 
 `EndpointAccess` carries one internal invariant per qualifier, and the two are
 symmetric: `owner_bundle` is required exactly when `policy` is `owner_only`, and
-`required_role` exactly when `policy` is `role_only`; each is rejected under any
+`required_roles` exactly when `policy` is `role_only`; each is rejected under any
 other policy, so an endpoint never names a bundle or a role its policy does not
-use. `AccessPolicy` is a closed `StrEnum` (`public`, `authenticated`,
+use. `required_roles` is a non-empty list of non-empty roles, none named twice. A
+contract written with the single `required_role` is still read, as a list of that
+one role; naming both is rejected. `AccessPolicy` is a closed `StrEnum` (`public`, `authenticated`,
 `owner_only`, `role_only`). A role is an exact, case-sensitive string: there is
 no hierarchy, so `admin` is not satisfied by `Admin` or by a broader role.
 

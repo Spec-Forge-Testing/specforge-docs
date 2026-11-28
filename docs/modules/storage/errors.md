@@ -1,7 +1,7 @@
 # Storage errors
 
 Storage answers in its own vocabulary. Every exception it defines derives from `StorageError`,
-and all 32 classes are exported from `storage` (and from `storage.exceptions`). A failure of
+and all 37 classes are exported from `storage` (and from `storage.exceptions`). A failure of
 the SQLite driver or of the disk is translated at the boundary into one of them, so a domain
 failure never reaches a caller as a `sqlite3` or `OSError` type ([ADR-075](adr/foundations.md#adr-075)).
 
@@ -29,6 +29,8 @@ Every class carries the attributes listed below, plus a readable message as its 
 | `IncompleteHoldError` | `StorageError` | `run_id`, `analysis_endpoint_id`, `held_back_by`, `held_back_via` | `uow.run_endpoint_stats.create()` with only one of the hold pair. |
 | `InvalidDispositionError` | `StorageError` | `disposition` | `uow.analysis_endpoints.create()` with a disposition outside `ENDPOINT_DISPOSITIONS`, and `uow.producer_exclusions.create()` with one outside `PRODUCER_EXCLUSION_DISPOSITIONS`. |
 | `InvalidProducerNoteKindError` | `StorageError` | `kind` | `uow.producer_notes.create()` with a kind outside `PRODUCER_NOTE_KINDS`. |
+| `InvalidIdentityStandingError` | `StorageError` | `standing` | `uow.identity_sessions.create()` with a standing outside `IDENTITY_STANDINGS`. |
+| `InvalidUncheckedReasonError` | `StorageError` | `reason` | `uow.identity_sessions.create()` with an `unchecked_reason` set outside `UNCHECKED_REASONS`. |
 | `InvalidRuleBasisError` | `StorageError` | `rule_basis` | `uow.findings.create()` with a `rule_basis` set outside `RULE_BASES`. |
 | **Database** | | | |
 | `DatabaseOperationError` | `StorageError` | `db_path`, `detail`, `error_name` | The database could not open, read, write or commit; also a default data directory that cannot be resolved. |

@@ -164,10 +164,15 @@ decisions this rule produced are in the [decision records](adr/index.md).
 | See which invariants a mode can report, and what a strategy, a producer or an SLA adds | [What a run can find](reportable-invariants.md) |
 | See what a request holds, which field it poisons, and how its body and headers go out | [Requests](requests.md) |
 | See how a nested body field or array element is named, poisoned and focused | [Field addressing](field-addressing.md) |
+| See how a field of several scalar types, such as a `Decimal`, is drawn and judged | [Fields of several types](scalar-unions.md) |
+| Write a business rule: its nodes, reading the request, rounding, dates | [Business rules](business-rules.md) |
 | Know when the engine calls a value a violation of its `pattern`, `format` or type | [Proving a violation](provable-violation.md) |
 | See how a request is sent, checked and reported | [Engine internals](engine-internals.md) |
 | Read a finding: its category, severity, observation, evidence and redaction | [Findings](findings.md) |
+| See when a response gives away a secret, declared or not | [Secrets in responses](secrets-in-responses.md) |
+| See how an endpoint that never answers is told from a slow input or a busy server | [Endpoints that never answer](unresponsive-endpoints.md) |
 | Pick a mode and its options | [Execution modes](execution-modes.md) |
+| See how `auth` probes a resource from another tenant, and how such a finding is settled | [Tenant isolation](tenant-isolation.md) |
 | See how each mode gets past the first answer: run corpus, resilience confirmation | [Run depth](run-depth.md) |
 | See how a stateful run draws, how long it keeps going and how it judges a transition | [Stateful depth](stateful-depth.md) |
 | See how an identity is logged in, checked, watched, renewed or retired | [Identities and sessions](sessions.md) |

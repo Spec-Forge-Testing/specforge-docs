@@ -116,11 +116,13 @@ meets; `ADMITTED_JUDGEMENT` adds `admitted_caller`. `POISONING_DRAWS`
 what requests drawn from every planned phase meet. `STREAK_INVARIANTS`
 (`input_induced_timeout`) is what a streak of unpoisoned timeouts becomes once a
 control request answers in time; every runner built on the stateless fuzzer
-reports it natively.
+reports it natively. `UNRESPONSIVE_INVARIANTS` (`unresponsive_endpoint`) is what
+the same streak becomes when the control times out twice at a live target; only
+`stateless` reports it ([Endpoints that never answer](unresponsive-endpoints.md)).
 
 | Mode · variant | `reports_natively` | `supplies` |
 | --- | --- | --- |
-| `stateless` · `default` | `STREAK_INVARIANTS` | `ADMITTED_JUDGEMENT` ∪ `POISONING_DRAWS` ∪ `VALID_PASS_SENDS_AS_BUILT` (`rule_witness`, `seed_case_expectation`) |
+| `stateless` · `default` | `STREAK_INVARIANTS`, `UNRESPONSIVE_INVARIANTS` | `ADMITTED_JUDGEMENT` ∪ `POISONING_DRAWS` ∪ `VALID_PASS_SENDS_AS_BUILT` (`rule_witness`, `seed_case_expectation`) |
 | `stateful` · `default` | `state_transition` | `ADMITTED_JUDGEMENT` ∪ `rule_witness` |
 | `performance` · `flat` | `STREAK_INVARIANTS` | `ADMITTED_JUDGEMENT` ∪ `latency_sla` ∪ `POISONING_DRAWS` ∪ `VALID_PASS_SENDS_AS_BUILT` |
 | `performance` · `ladder` | `STREAK_INVARIANTS`, `latency_degradation` | `ADMITTED_JUDGEMENT` ∪ `latency_sla`: each step sends the strategy's `valid` traffic alone, nothing a contract adds |
@@ -196,7 +198,7 @@ recur:
 
 | Mode · variant | Always | When |
 | --- | --- | --- |
-| `stateless` · `default` | the judged set, `input_induced_timeout` | the endpoint rows · `out_of_schema_field`: `input_validation` · `rule_witness`: `input_validation` · `seed_case_expectation`: `expected_rejection`, `expected_acceptance` · `attack_phase`: `mass_assignment` · `reflecting_attack`: `reflected_payload` |
+| `stateless` · `default` | the judged set, `input_induced_timeout`, `unresponsive_endpoint` | the endpoint rows · `out_of_schema_field`: `input_validation` · `rule_witness`: `input_validation` · `seed_case_expectation`: `expected_rejection`, `expected_acceptance` · `attack_phase`: `mass_assignment` · `reflecting_attack`: `reflected_payload` |
 | `stateful` · `default` | the judged set, `state_transition` | the endpoint rows · `rule_witness`: `input_induced_timeout`, `input_validation` |
 | `performance` · `flat` | the judged set, `input_induced_timeout` | everything `stateless` adds, plus `latency_sla`: `latency_sla` |
 | `performance` · `ladder` | the judged set, `input_induced_timeout`, `latency_degradation` | the endpoint rows · `latency_sla`: `latency_sla` |

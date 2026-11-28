@@ -419,3 +419,115 @@ them, with their rules, as LLM suspicions. A fixture is never judged against its
 own cases: an author's contract keeps its word. The prompt change re-infers every
 cached contract once.
 
+---
+
+## ADR-242 — A seed case may name the rule it tests, and a case its own rule contradicts is left out { #adr-242 }
+
+**Status:** accepted · Extends [ADR-219](#adr-219) · kernel `specforge_contracts/seed.py`; `services/fuzz/grounding/seed_rules.py`, `services/fuzz/adoption.py`, `services/contract_usage/dropped.py`, `services/fuzz/models.py`; engine `runtime/fuzzers/stateless/seed_sends.py`, `runtime/oracles/semantic/oracle.py`, `models/runtime/intent.py`, `models/runtime/contract_usage.py`; storage migration `0028`
+
+### Context
+
+A model writes most seed cases to put one business rule to the test: the value on
+each side of a bound, the combination a condition treats differently. Without a
+link from the case to its rule, the request that sends it judges the endpoint's
+rules in their declared order: a case written for one rule can be reported under
+another, and the contract cannot say which rule a case belongs to.
+
+The model also miscomputes cases: it writes a case meant to be accepted whose values
+break the very rule it tests, or one meant to be rejected that keeps it. Sent, such
+a case reports the server's correct answer as an expected-outcome finding. When the
+case names its rule, the contract holds both sides of the contradiction and can
+settle it before the run.
+
+### Decision
+
+**A case names its rule.** `SeedCase.rule` is the optional `id` of a business rule
+of the same contract. The request that sends the case targets that rule: the oracle
+judges it first, and a finding cites it when it breaks. A case naming no rule is
+written without the key.
+
+**A name no single rule answers to is dropped.** On adopting a model's contract, a
+`rule` that no rule has, or that several share, is removed from the case, with a
+`producer_notes[]` entry of kind `unresolved_rule`; the case is kept.
+
+**A case its own rule contradicts is left out.** A case that expects `accepted`
+whose values the named input rule decidedly breaks, or one that expects `rejected`
+whose values it decidedly keeps, is left out with a note of kind
+`contradicted_by_its_rule`, and counts in `dropped_before_run`. A response rule, an
+undecided verdict and a case without `expects` never contradict.
+
+**A case that expects nothing says so.** Its `contract_usage` item reads
+`unjudged_because` `no_expectation`, first in the order of precedence.
+
+### Rejected
+
+- **Downgrading the rule and the case, as an unnamed contradiction does.** A case
+  that names its rule was built to test it; when the two disagree on the case's own
+  values, the case is the miscomputation. The rule keeps its grounds and stays a
+  defect when the server breaks it.
+- **Keeping the contradicted case unjudged.** It would still be sent, and would
+  still count as given, while it can only show the server doing the right thing.
+- **Failing the contract on a dangling name.** The rest of the contract is sound;
+  only the link is lost.
+
+### Consequences
+
+A seed case's finding names the rule it was written for. A model's case that
+contradicts its rule costs nothing at run time and is listed in the producer notes.
+Storage's `run_producer_notes.kind` admits the two new kinds from schema version 28.
+A hand-written contract is not checked: its author's case is sent as written.
+
+---
+
+## ADR-243 — A pattern rule the quoted code checks only on the field transformed rests on an assumption { #adr-243 }
+
+**Status:** accepted · Extends [ADR-201](#adr-201) · `services/fuzz/grounding/transformed.py`, `services/fuzz/grounding/pattern_matches.py`, `services/fuzz/grounding/field_reads.py`, `services/fuzz/grounding/python_blocks.py`, `services/fuzz/grounding/policy.py`, `services/fuzz/grounding/sources.py`, `services/fuzz/grounding/table.py`; engine `models/runtime/grounds.py`
+
+### Context
+
+A handler normalizes before it validates: it trims and upper-cases an IBAN,
+removes the dashes of a card number, lower-cases an email, then matches the result
+against a pattern. A model quotes the match line, finds it in the code, and writes
+an input rule that the field as sent matches that pattern. The quote is real and the
+rule is wrong: the server accepts the untrimmed, lower-case value, and every such
+request reads as a broken rule, a confirmed defect on a healthy endpoint.
+
+The check that a quote is found cannot see it. The question is what the quoted code
+does with the field before the match.
+
+### Decision
+
+**Such a rule is taken as assumed.** A model's input rule whose stated quote is
+found in the code is `assumed`, `downgraded` `pattern_on_transformed`, with an
+`unverified_quote` note, when its only claims about a field are `matches` on it,
+the code matches that field only after calling something on it, against the pattern
+the quote shows, and nothing declares the pattern on the field. Its quote and
+`origin` are kept: the quote was found, only what it shows does not hold. A finding
+against it is an LLM suspicion.
+
+**The criterion is narrow.** The core parses the Python blocks the model was shown
+and follows the field from the handler's parameters, a validator of the field, and
+the calls that hand it on. It downgrades only when every claim is shown: the field
+is matched transformed, never matched raw, the pattern is the quoted one, the rule
+says nothing else about the field, and neither the operation nor an annotation in
+the code declares a pattern for it. Anything it cannot read or follow leaves the
+rule as the quote grounded it.
+
+### Rejected
+
+- **Rewriting the rule to apply the transformation.** The vocabulary cannot express
+  arbitrary normalization, and a guessed one is a rule nobody stated.
+- **Dropping the rule.** A server that matches a transformed field may still
+  enforce something on the raw one; as an assumption the rule stays visible.
+- **Downgrading any pattern rule whose code transforms the field somewhere.** A
+  handler that also matches the raw value, or a model class that declares the
+  pattern, does enforce it as sent; the rule is then right.
+- **Reading every language.** A partial reader of another language would downgrade
+  on what it misreads; Python is read with its own parser, and other code keeps its
+  grounds.
+
+### Consequences
+
+A pattern rule a normalizing handler does not enforce on the raw value is reported
+as a suspicion, never as a defect. A pattern rule the code enforces as sent keeps
+its grounds. The check reads only code the model was shown, and only Python.

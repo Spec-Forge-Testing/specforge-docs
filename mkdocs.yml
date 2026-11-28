@@ -164,6 +164,7 @@ nav:
           - Reference: modules/core/reference.md
           - Configuration: modules/core/configuration.md
           - Inference: modules/core/inference.md
+          - Grounding a model's rules: modules/core/grounding.md
           - Protocol:
               - Overview: modules/core/protocol/index.md
               - Handshake and versioning: modules/core/protocol/handshake.md
@@ -243,14 +244,19 @@ nav:
           - What a run can find: modules/specforge-engine/reportable-invariants.md
           - Requests: modules/specforge-engine/requests.md
           - Field addressing: modules/specforge-engine/field-addressing.md
+          - Business rules: modules/specforge-engine/business-rules.md
+          - Fields of several types: modules/specforge-engine/scalar-unions.md
           - Proving a violation: modules/specforge-engine/provable-violation.md
           - Engine internals: modules/specforge-engine/engine-internals.md
           - Findings: modules/specforge-engine/findings.md
           - Control requests: modules/specforge-engine/control-requests.md
           - Witnesses of inferred rules: modules/specforge-engine/witnesses.md
           - Information disclosure: modules/specforge-engine/disclosure.md
+          - Secrets in responses: modules/specforge-engine/secrets-in-responses.md
+          - Endpoints that never answer: modules/specforge-engine/unresponsive-endpoints.md
           - Shrink limits and the trace: modules/specforge-engine/shrink-limits.md
           - Execution modes: modules/specforge-engine/execution-modes.md
+          - Tenant isolation: modules/specforge-engine/tenant-isolation.md
           - Run depth: modules/specforge-engine/run-depth.md
           - Stateful depth: modules/specforge-engine/stateful-depth.md
           - Identities and sessions: modules/specforge-engine/sessions.md

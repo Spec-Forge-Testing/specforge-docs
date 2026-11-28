@@ -66,10 +66,12 @@ split for the fields it leaves valid.
 
 **The minimal request comes first.** For every valid pass, `plan_passes` finds the
 simplest payload the pass's strategy draws (`minimal_draw`, a Hypothesis `find`
-under the shrink settings) and stores it as `Pass.minimal_payload`. The pass runs
-it as an explicit `@example`, so it is the first request sent. It counts toward
-the pass's share: the pass generates `share - 1` examples, or runs only the
-explicit example when its share is 1.
+under the shrink settings) and stores it first in `Pass.examples`, the explicit
+examples a pass sends before it draws. The pass runs each as an explicit
+`@example`, in order, so the minimal request is the first request sent. They count
+toward the pass's share: the pass generates `share` minus their number, or runs only
+its explicit examples when they fill it. A `boundary` pass carries its
+[listed edges](#boundary-edges) the same way.
 
 **A fixed share of draws is the spec's own.** A field that declares a `default` or
 `examples` draws one of them, copied, in `SEED_SHARE_PERCENT` (20) of its valid
@@ -138,6 +140,49 @@ constraint has no invalid candidate, nor does such a query or header string unle
 it is required (its omission is the candidate). A string that declares a
 `pattern` or a `format` adds the named probes that provably break it
 ([Proving a violation](provable-violation.md#probes-that-break-a-pattern-or-a-format)).
+
+### Every listed boundary edge is sent once { #boundary-edges }
+
+A drawn `boundary` example picks one field and one of its edges at random, so a
+budget of a few dozen examples can miss the one edge that breaks an endpoint, and
+send another twice. A `stateless` run therefore sends the edges it can list as
+fixed requests before it draws
+([ADR-246](adr/runners.md#adr-246)).
+
+**The compiler lists them.** Each `CompiledRequestPart` publishes
+`boundary_edges`, one `FieldEdges(path, values)` per field the `boundary` phase
+poisons from a finite list, in the order the zone lists its fields (each leaf of a
+body object, since its leaves stand in for it). The list is the phase's `edges`
+for the field's contract (`boundary_edges`, `fields/default/boundary.py`), kept to
+the values its wire can send:
+
+| Field | Its listed edges |
+| --- | --- |
+| `integer` | the edges `boundary_candidates` samples: the word edges and each declared bound with its neighbours, inside the range and on the multiple, sorted |
+| `number` | the same, from the float table of its format |
+| `string` | the texts at its length bounds, then the near misses of a declared pattern |
+| a union of scalars | every branch's list, branch after branch |
+| `array`, `object`, `boolean`, `null` | none: an array or object edge is drawn, and the others have no edge |
+
+**The fuzzer sends them first.** `planned_edges` (`runtime/fuzzers/stateless/edge_sends.py`)
+orders them a round at a time: each field's next edge, in field order, taking each
+field's distinct values from both ends inward (the last of its list, then the
+first, then the one before the last, and so on), so an integer's largest and
+smallest edges go out before any field's inner ones. It keeps as many as half of
+the phase's examples (`EDGE_SHARE_OF_PHASE`, 0.5) and deals them across the
+identities' `boundary` passes, each edge to one pass, as explicit examples within
+that pass's share. Each edge is written on the endpoint's simplest valid request,
+or, when that request has no place for the field (an optional field it leaves
+out), on the zone's simplest valid draw that holds one. A field no such draw holds
+within `HOLDER_SEARCH_EXAMPLES` (64) draws is searched for once per endpoint and
+left to the drawn examples.
+
+The request poisons that field and varies nothing else, so it is judged like a
+drawn `boundary` example. The rest of the phase is drawn, varying what the edges'
+simplest requests keep fixed. The phase sends as many requests as its budget, with
+or without edges. Only a `stateless` run sends them (`StatelessFuzzer(...,
+covers_edges=True)`); a `performance` run, which explores through the same fuzzer,
+draws its whole `boundary` phase.
 
 ## The body
 

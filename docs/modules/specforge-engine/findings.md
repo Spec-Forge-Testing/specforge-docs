@@ -45,6 +45,7 @@ says whether a replay's contract-free oracles can see the invariant again
 | Invariant | Category | Severity | Label | Rule source | Replay |
 | --- | --- | --- | --- | --- | --- |
 | `not_a_server_error` | `crash` | `high` | Server error | intrinsic: a response must never be a 5xx server error | yes |
+| `unresponsive_endpoint` | `crash` | `high` | Endpoint unresponsive | intrinsic: an endpoint must answer its minimal valid request within the request timeout | no |
 | `access_control` | `access` | `critical` | Access control bypass | declared | no |
 | `mass_assignment` | `security` | `high` | Privileged field accepted | declared | no |
 | `sensitive_data_exposure` | `security` | `high` | Sensitive data in response | declared | yes, when the request was poisoned |
@@ -53,6 +54,8 @@ says whether a replay's contract-free oracles can see the invariant again
 | `input_induced_timeout` | `security` | `medium` | Input-induced timeout | declared | yes, except rule `request` |
 | `semantic_property` | `business_rule` | `high` | Business rule broken | declared | no |
 | `state_transition` | `business_rule` | `high` | Broken state transition | intrinsic: a follow-up request on a produced resource must return the status the transition expects and echo the values it set | no |
+| `expected_rejection` | `business_rule` | `medium` | Case accepted, rejection expected | declared | no |
+| `expected_acceptance` | `business_rule` | `medium` | Case rejected, acceptance expected | declared | no |
 | `input_validation` | `contract_hygiene` | `medium` | Invalid input accepted | declared | no |
 | `response_schema_conformance` | `contract_hygiene` | `medium` | Response breaks its schema | intrinsic: a response body must match the schema declared for its status code | no |
 | `contract_completeness` | `contract_hygiene` | `low` | Valid request rejected | declared | no |
@@ -66,7 +69,12 @@ says whether a replay's contract-free oracles can see the invariant again
 A **declared** rule comes from the contract: a business rule, an access policy, or
 the field the finding names as `<zone>.<field>` (`body.role`). Its id is the
 finding's `rule_id`, so one endpoint reports one finding per rule. An
-**intrinsic** rule is the invariant's own; its id repeats the invariant. Only
+**intrinsic** rule is the invariant's own; its id repeats the invariant. An
+`access_control` finding of a caller of another tenant names the rule
+`tenant_isolation`, which the project's identities declare
+([Tenant isolation](tenant-isolation.md)). The two seed-case invariants cite the
+seed case itself, its `id` as the rule's; a case's request judges the business rule
+the case names first ([Business rules](business-rules.md#seed-cases)). Only
 `access_control` is **identity-scoped**: the identity that sent the request tells
 two of its findings apart ([ADR-106](adr/engine.md#adr-106)).
 
@@ -80,12 +88,21 @@ object, built from declared names only: `response` for the body's root,
 `response.owner` for a declared nested object, never a key the server chose
 ([ADR-157](adr/strategies.md#adr-157)).
 
-`sensitive_data_exposure` judges every successful response whose status declares
-a body schema, and the successful response to a poisoned request whether or not
-one is declared. A secret-looking key is undeclared when the object that holds it
-does not declare it. A replay, which judges without a contract, can see it again
-only when the recorded request was poisoned
+`sensitive_data_exposure` judges every successful response by two rules
+([Secrets in responses](secrets-in-responses.md)). An **undeclared secret**, rule
+`response.<key>`, is a secret-looking key the object holding it does not declare,
+judged on every successful response whose status declares a body schema, and on
+the successful response to a poisoned request whether or not one is declared. A
+**stored secret**, rule `stored_secret.response.<key>`, is a password hash, a
+salt or a private key the response returns, judged on every successful response of
+an endpoint that declares a response, **declared or not**
+([ADR-232](adr/findings.md#adr-232)). A replay, which judges without a contract,
+can see an undeclared secret again only when the recorded request was poisoned
 ([ADR-158](adr/findings.md#adr-158)).
+
+`unresponsive_endpoint` is reported by the `stateless` runner itself, not by an
+oracle: an endpoint whose minimal valid request times out twice while the API
+answers its liveness probe ([Endpoints that never answer](unresponsive-endpoints.md)).
 
 `FindingCategory` and `Severity` are closed; their meanings are in the
 [result vocabularies](../core/protocol/vocabularies.md#category). `Severity` is
@@ -120,14 +137,15 @@ What each invariant puts in the slots:
 | Invariant | `expected` | `observed` | `location` | `marker` |
 | --- | --- | --- | --- | --- |
 | `not_a_server_error` | — | the status, or the transport error | — | `connection_dropped` when the connection was cut |
-| `access_control` | `{policy, owner}`, `{policy, role}` or `{policy, invalid_credential}` | the status | `caller` (none when anonymous) | the policy |
+| `unresponsive_endpoint` | — | the milliseconds the second minimal valid request waited | — | — |
+| `access_control` | `{policy, owner}`, `{policy, roles}` (a list, with `role` beside it when the policy names exactly one; a finding stored with `role` alone still reads), `{policy, invalid_credential}`, or `{policy, invalid_credential, creator, tenant, caller_tenant}` for a caller of another tenant | the status | `caller` (none when anonymous) | the policy |
 | `mass_assignment` | — | the value echoed back | `request_field` `body.<path>` of the key (`body.role`, `body.user.role`) | — |
-| `sensitive_data_exposure` | — | the pointer of every undeclared secret key, in order of appearance | `response_body` `""` | — |
+| `sensitive_data_exposure` | — | the pointer of every undeclared secret key, or of every stored secret key, in order of appearance | `response_body` `""` | — |
 | `undeclared_response_field` | each schema path holding an undeclared key, with the property names it declares | `{pointers, omitted}`: the first 20 pointers of undeclared keys, and how many more | `response_body` `""` | — |
 | `information_disclosure` | — | the fragment that leaked | the poisoned field (none: the [whole request](disclosure.md#scope)) | the [disclosure marker](disclosure.md#markers) |
 | `reflected_payload` | — | the reflected text | the poisoned field | the attack family |
 | `input_induced_timeout` | — | the elapsed ms | the poisoned field (none for a valid value) | — |
-| `semantic_property` | — | `{field: value}` for each field the rule references | — | the property class |
+| `semantic_property` | — | `{field: value}` for each field the rule references; a response rule's reference to the request is keyed `request:<field>` | — | the property class |
 | `state_transition` | the expected statuses, or the value sent | the status, or the value echoed; `null` when the response left it out | `follow_up`, or the `response_body` pointer | `status`; `echo` for a value returned changed; `echo_missing` for a value the response left out; `echo_overwritten` for a later read returning what another resource of the sequence was sent ([ADR-208](adr/runners.md#adr-208)) |
 | `input_validation` | `{keyword: declared}` of the first mismatch, `pattern` and `format` included | the value sent, on a text wire the text sent (`"+4"`) | the poisoned field | `partly_enforced_rule` or `unenforced_inferred_rule` for a rule only the produced contract declares ([Witnesses](witnesses.md#what-it-reports)) |
 | `response_schema_conformance` | `{keyword: declared}` | the value at the pointer | `response_body` pointer | — |
@@ -278,9 +296,14 @@ unverified ([ADR-167](adr/findings.md#adr-167)).
 the infrastructure threshold with the target alive, the engine sends the
 endpoint's minimal valid payload as a control. If it answers in time, each timeout
 of the streak becomes an `input_induced_timeout` finding with the rule `request`,
-and the exploration goes on. If it does not, the endpoint stops with
-`infrastructure_abort`. The stateful mode does not do this: its streak spans
-endpoints, so there is no single request to control against.
+and the exploration goes on. If it does not, a `stateless` run waits one request
+timeout and sends it again: answered, the timeouts are judged as above; timed out
+again at a live target, the endpoint is one `unresponsive_endpoint` finding and
+stops with `endpoint_unresponsive` ([Endpoints that never
+answer](unresponsive-endpoints.md)). A `performance` run stops the endpoint with
+`infrastructure_abort` at the first timed-out control. The stateful mode does not
+do this: its streak spans endpoints, so there is no single request to control
+against.
 
 ## Redaction { #redaction }
 

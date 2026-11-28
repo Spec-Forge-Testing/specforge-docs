@@ -165,7 +165,7 @@ when the analysis named none.
 | --- | --- |
 | `NO_BASE_URL` | A run was asked for with no target base URL |
 | `IDENTITIES_INVALID` | The declared identities are malformed |
-| `IDENTITY_REJECTED` | The target refused an identity's credential, or its login, before the run sent its first request ([details](#identity-rejected)) |
+| `IDENTITY_REJECTED` | The target refused an identity's credential, or its login, before the run sent its first request; or refused the login of an identity a `replay` or `replay_finding` sends under ([details](#identity-rejected)) |
 | `UNSUPPORTED_SCHEMA` | The contract's schema version is not supported |
 | `NO_COMPILABLE_ENDPOINTS` | No endpoint could be compiled into a strategy |
 | `CONTRACT_PRODUCER_FAILED` | A contract producer could not honor an explicit request. A `producer.source_repo` that is not a directory is one, on `fuzz` and `estimate_inference` and in `run_pipeline`'s `inference` stage, before any inference: `data.source` names the path and `data.detail` is `not a directory`. A capped `generate_contract` whose route discovery its `max_cost_usd` cannot hold is another, before the discovery call the cap cannot hold is sent and with nothing written: `data.source` is `route discovery` and `data.detail` the reason ([its cap](operations.md#generate-contract-cap)) |
@@ -202,7 +202,10 @@ the run sends anything, and logs in first every identity that declares a login
 ([Identities and sessions](../../specforge-engine/sessions.md#check)). When the
 target refuses one, the run is refused: before its contracts are produced when it
 has a producer, so no inference is paid for, and before its first request
-otherwise. No credential, password or token value ever comes back.
+otherwise. A `replay` or a `replay_finding` logs in every identity that declares a
+login before it re-sends anything; a login the target refuses there answers the
+same error, with a `login_*` `cause` and the login's `endpoint`. No credential,
+password or token value ever comes back.
 
 | `data` field | Meaning |
 | --- | --- |

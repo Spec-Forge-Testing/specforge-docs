@@ -173,6 +173,9 @@ what failed:
 time. For a login, send its request by hand with the same body and read where its answer
 carries the token.
 
+A `replay` logs its identities in first too, and a login the target refuses there stops the
+replay with the same error and one of the three `login_*` causes, before anything is re-sent.
+
 ## A run is cut short: `credentials_lost` { #credentials-lost }
 
 **Symptom.** The run ends `truncated` with the reason `credentials_lost`, its signal `degraded`
@@ -191,8 +194,11 @@ runs it after everything else, and `"skip"` never sends it
 is already `marked`, the run knew and ran it last, and a login is what keeps the identity.
 
 An identity with a fixed token in `[identities.headers]` cannot be renewed: the first operation
-of the final round that ends its session retires it, and the rest of that round may go
-unexplored, which the run reports as `credentials_lost` and `endpoints_unreached`. The run's
+of the final round that ends its session retires it. A `stateless` run gives each operation
+of that round to one such identity, in turn, and hands an operation that only refuses its
+identity to the next one; with more operations than identities, or in another mode, the rest
+of that round may go unexplored, which the run reports as `credentials_lost` and
+`endpoints_unreached`. The run's
 remedy for `identities_retired` says it: *"Declare how each retired identity logs in so the run
 renews its session, or mark the operation the run suspects of ending it so it runs last, then
 run again."* A declared `login` lets the run log the identity in again and explore that round.
@@ -214,6 +220,24 @@ which sends requests meant to be refused, never lists one.
 **Fix.** Give those endpoints data the target accepts: resources that exist (a producer whose
 contracts link the operation to the one that creates them, or a `stateful` run), and identities
 allowed to call them.
+
+## An endpoint is reported unresponsive { #endpoint-unresponsive }
+
+**Symptom.** A `stateless` run reports an *Endpoint unresponsive* finding
+(`unresponsive_endpoint`, high severity): *"GET /reports did not answer the simplest request
+its contract allows within 10000 ms, sent twice while the API kept answering."* The run ends
+`truncated` with the reason `endpoint_unresponsive`, and the other endpoints were explored.
+
+**Cause.** That endpoint timed out on a streak of requests, then on its simplest valid request,
+and again on that request after the run waited one request timeout for the API to finish what
+it had been sent, while the API kept answering its liveness probe
+([Endpoints that never answer](../modules/specforge-engine/unresponsive-endpoints.md)). Usual
+causes: a lock or a transaction never released, a call to a dependency that never returns, a
+query that scans a whole table.
+
+**Fix.** Call the endpoint by hand with the request the finding shows. If it answers, but
+slower than `--timeout`, raise the timeout and run again; a finding left `flaky` means the
+endpoint answered when the run re-sent it. If it hangs, it is the defect the finding names.
 
 ## `replay` refuses: credentials or target missing
 

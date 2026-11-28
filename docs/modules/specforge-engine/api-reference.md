@@ -74,7 +74,7 @@ before the first request.
 | `ResponseContract` | expected `content_type` and `body_schema` for a status |
 | `EndpointRisk` | kernel semantic DTO: criticality, sensitivity, risk score |
 | `EndpointAttack` | kernel semantic DTO: focus and sensitive fields, aggressiveness, mutation depth, and per-field hints carrying attack families |
-| `EndpointAccess` | kernel semantic DTO: the access `policy`; for `owner_only`, the `owner_bundle` it consumes; for `role_only`, the `required_role` a caller must hold |
+| `EndpointAccess` | kernel semantic DTO: the access `policy`; for `owner_only`, the `owner_bundle` it consumes; for `role_only`, the `required_roles`, any one of which admits a caller |
 | `EndpointBudgetContract` | adaptive example budget; engine-only |
 | `StateLinkContract`, `StateProduction`, `StateConsumption`, `TransitionInvariant` | stateful links |
 
@@ -110,7 +110,7 @@ Field names of this family are stable: they are persisted as columns.
 | Name | One line |
 |---|---|
 | `ExecutionConfig` | global runtime: `base_url` (required; an `http`/`https` URL naming a host, with a port from 1 to 65535 when it writes one, and no `@` in its fragment), timeouts, concurrency, headers, identities. `valid_identities` and `invalid_identities` are derived views that split `identities` by credential kind; every mode rotates through `valid_identities`, and `first_valid_identity` is the one a mode that sends under a single identity uses |
-| `Identity` | one caller identity: a `label`, its credential `headers`, an optional `role` (never empty) that only a `role_only` endpoint reads (`None` never satisfies a required role), a `credential` (`CredentialKind`, default `VALID`), an optional `tenant` (never empty) naming the organization it belongs to, which only the auth mode's `owner_only` crossing reads, and an optional `login` (`LoginRecipe`), how the run obtains its credential; only a valid identity may declare one, and its `headers` may not hold the header the login fills |
+| `Identity` | one caller identity: a `label`, its credential `headers`, an optional `role` (never empty) that a `role_only` endpoint and the tenant probe read (`None` never satisfies a required role), a `credential` (`CredentialKind`, default `VALID`), an optional `tenant` (never empty) naming the organization it belongs to, which only the auth mode reads, in its `owner_only` crossing and its [tenant probe](tenant-isolation.md) of an `authenticated` endpoint, and an optional `login` (`LoginRecipe`), how the run obtains its credential; only a valid identity may declare one, and its `headers` may not hold the header the login fills |
 | `LoginRecipe` *(in `models.runtime`)* | how an identity's credential is issued: `method`, `path`, `body`, `media_type`, `token_at` or `token_cookie`, `send_as` ([Identities and sessions](sessions.md#login)) |
 | `StatelessOptions`, `StatefulOptions`, `PerformanceOptions`, `ReplayOptions` | passed to `run(options=...)` per mode |
 | `ExchangeCapture` | the value of `ReplayOptions.capture`: the `sensitive_fields` to redact in each captured exchange |
@@ -216,8 +216,8 @@ See [Progress and cancellation](progress-and-cancellation.md) for how they behav
 | `RunStatus` | a run's terminal outcome: `COMPLETED` / `TRUNCATED` / `ABORTED` / `CANCELLED` |
 | `FindingState` | a finding's settled state: `CONFIRMED` / `LLM_SUSPICION` / `FLAKY` / `UNVERIFIED` / `REFUTED` |
 | `ErrorCategory` | the outcome category of one request |
-| `TruncationReason` | why a run, or one endpoint, was cut short (includes `TARGET_DOWN`, `INFRASTRUCTURE_ABORT`, `CANCELLED`, `ENGINE_FAILURE` for an endpoint the engine itself failed on and isolated, and `CREDENTIALS_LOST` for a run whose every identity lost its credential) |
-| `InvariantViolation` | the invariant a finding broke (includes `INPUT_VALIDATION`: a 2xx accepted the poisoned field outside its declared schema; and the security invariants `INFORMATION_DISCLOSURE`, `SENSITIVE_DATA_EXPOSURE`, `REFLECTED_PAYLOAD`, `MASS_ASSIGNMENT`, `INPUT_INDUCED_TIMEOUT`; and the opt-in `UNDECLARED_RESPONSE_FIELD`) |
+| `TruncationReason` | why a run, or one endpoint, was cut short (includes `TARGET_DOWN`, `INFRASTRUCTURE_ABORT`, `CANCELLED`, `ENGINE_FAILURE` for an endpoint the engine itself failed on and isolated, `CREDENTIALS_LOST` for a run whose every identity lost its credential, and `ENDPOINT_UNRESPONSIVE` for an endpoint whose minimal valid request timed out twice at a live target) |
+| `InvariantViolation` | the invariant a finding broke (includes `INPUT_VALIDATION`: a 2xx accepted the poisoned field outside its declared schema; and the security invariants `INFORMATION_DISCLOSURE`, `SENSITIVE_DATA_EXPOSURE`, `REFLECTED_PAYLOAD`, `MASS_ASSIGNMENT`, `INPUT_INDUCED_TIMEOUT`; the opt-in `UNDECLARED_RESPONSE_FIELD`; and `UNRESPONSIVE_ENDPOINT`, which the `stateless` runner reports itself) |
 | `FidelityLevel` | `EXACT` / `REDUCED` |
 | `CredentialKind` | whether an identity's credentials are ones the target should accept: `VALID` / `INVALID` |
 
@@ -247,7 +247,7 @@ kernel's from `specforge_contracts`.
 | Name | One line |
 |---|---|
 | `validate_endpoint_spec(spec, *, strategy)` | the ordered per-endpoint checks — types, allowed fields, ranges, phase split, focus fields, and the owner bundle — the first `PolicyError` wins ([ADR-015](adr/api.md#adr-015)). The range check covers numeric bounds and ISO `date` / `date-time` string bounds, which are parsed and compared chronologically so an inverted or incomparable date range is rejected. The owner-bundle check requires an `owner_only` endpoint's `owner_bundle` to be among the bundles it consumes, naming the consumed bundles otherwise. A `role_only` endpoint has no check here: a role cannot be judged against the compiled endpoint, so its coherence lives in the kernel and its holder check in the auth runner's precondition |
-| `validate_property_field_references(semantic_property, *, known_fields)` | raises `PolicyError` when a `SemanticProperty`'s expression references a field outside `known_fields` |
+| `validate_property_field_references(semantic_property, *, known_fields, request_fields=())` | raises `PolicyError` when a `SemanticProperty`'s expression references a field outside `known_fields`, or a response rule reads one from the request (`source` `request`) outside `request_fields`; an input rule's request references are checked against `known_fields` |
 
 ## Domain exceptions
 
@@ -290,6 +290,7 @@ own tests exercise.
 | `NO_BODY_DRAWN` | `models/runtime/draw.py` | the body zone's values when a draw sends no body; `None` is a drawn value, never sent |
 | `CompiledBody` | `models/runtime/engine_input.py` | the compiled body: a `CompiledRequestPart` plus the `media_type` and the `file_fields` (properties declared `format: binary`, sent as file parts) |
 | `CompiledRequestPart.poisoning_phases` | `models/runtime/engine_input.py` | the phases whose strategy poisons one of the zone's fields per draw; a subset of the compiled phases |
+| `CompiledRequestPart.boundary_edges`, `FieldEdges` | `models/runtime/engine_input.py` | each field the `boundary` phase poisons from a finite list, as `FieldEdges(path, values)`, in zone order; what a `stateless` run sends once each ([Requests](requests.md#boundary-edges)) |
 | `SentEvidence` | `models/runtime/results.py` | `(results, findings)`: what an endpoint had sent and found when its exploration stopped short; `requests_sent` counts the results that reached the wire |
 | `kept_cut(current, cut)` | `models/runtime/run_status.py` | folds two cuts: one that halts the run outranks any recorded first, otherwise the first recorded stands |
 | `BODY_ENCODERS` | `runtime/http/body_encoders.py` | the closed table of body encoders by media type essence: JSON, form-urlencoded, multipart. `encoder_for` resolves every JSON media type and every `text/*` one (a `TextEncoder` in its declared `charset`, UTF-8 by default) before reading it |
@@ -331,13 +332,14 @@ tests exercise, documented for that reason
 | `registered_phases()` | the keys currently in the phase table |
 | `resolve_phase(contract, phase)` | the phase registered for a contract's type or its nearest ancestor |
 | `isolated()` | a context manager giving the block its own phase registry, restored on exit |
-| `GenerationPhase` | one `(name, contract_type, build, candidates, zone_variants, root_variant)` mapping with three trait flags, `leaves_replace_whole`, `plain_fallback` and `spares_reserved_headers` ([Extension guide](extension-guide.md#a-phase-that-poisons-one-field)); a non-callable `build`, `candidates` or variant source is rejected |
+| `GenerationPhase` | one `(name, contract_type, build, candidates, zone_variants, root_variant, edges)` mapping with three trait flags, `leaves_replace_whole`, `plain_fallback` and `spares_reserved_headers` ([Extension guide](extension-guide.md#a-phase-that-poisons-one-field)); `edges` lists the finite values `candidates` samples for a contract; a non-callable `build`, `candidates`, `edges` or variant source is rejected |
 | `PoisonCandidate` | frozen `(value, attack_family, poisons)`: a value a field could be poisoned with, its family, if any, and whether it breaks the field's contract (`True` by default) or only varies it |
 | `CandidateSource` | the Protocol of a phase's `candidates`: `(contract, *, context) -> SearchStrategy[PoisonCandidate] \| None` |
 | `untagged(source)` | a value source adapted to a `CandidateSource` whose candidates carry no family |
 | `ZoneVariantSource` | the Protocol of a whole-zone branch: `(ZoneVariantRequest) -> SearchStrategy[ZoneDraw] \| None`; the request carries `params`, `valid`, `always_sent`, `context`, `focus_fields`, `free_form` (the object holding the zone admits extra keys and declares no property of its own) and `inferred_fields` |
 | `RootVariantSource` | the Protocol of a branch beside a body drawn whole: `(RootVariantRequest) -> SearchStrategy[ZoneDraw] \| None`; the request carries the `root` contract, `context` and `focus_fields` |
 | `root_variants_for(phase, contract_types)` | the distinct root-variant sources the phase resolves for the types |
+| `edges_for(phase, contract)` | the listed values the phase resolved for the contract poisons it with; `()` when it lists none |
 | `candidates_for(phase, contract_type)` | the candidates of the phase resolved for a contract type, or `None` when it does not poison |
 | `poisoning_phases(phases, contract_types)` | the phases that carry candidates for at least one of the types |
 | `poisoning_strategy(contract, phase, *, context)` | the phase's candidates for the field, or `None` when the phase cannot poison it |
@@ -428,6 +430,9 @@ to ([Extension guide](extension-guide.md#add-a-phase-extension)).
 | `validate_value(value, contract) -> bool` | whether a value fits a strategy contract's type, length, `enum` and range; read by the oracles and by the attack shape filter (`schema_check.py`) |
 | `meets_declared_shape(value, contract) -> bool` | whether a value provably meets, at any depth, what `validate_value` leaves out: `pattern` (read as ECMA-262; an undecidable one is never met), `format` (with the 2020-12 checker; a format the checker cannot evaluate is never met; `password` and `binary` restrict nothing), `uniqueItems`, `minProperties`, `maxProperties`; read by the contract-completeness oracle (`schema_check.py`) |
 | `is_sensitive_field_name(name) -> bool` | whether a field name holds a credential or a secret, by one normalized form; read by the redaction and the sensitive-data oracle (`sensitive_names.py`) |
+| `is_stored_secret_name(name) -> bool` | whether a field name holds derived or private material a server keeps, a password hash or a private key; narrower than `is_sensitive_field_name`, read by the stored-secret rule ([Secrets in responses](secrets-in-responses.md#stored)) |
+| `is_union(contract)`, `union_branches(contract)`, `declared_types(contract)`, `first_branch(contract, takes)`, `some_branch(contract, takes)` | a field contract's union of scalars: whether it is one, its branches, its own type or each branch's, and the first branch, or whether any, for which `takes` holds (`union_branches.py`; [Fields of several types](scalar-unions.md)) |
+| `field_references(expression) -> tuple[FieldReference, ...]` | every field reference of a rule expression, once for each place it is named, in any node; also exported by the facade |
 | `has_input_constraint(endpoint) -> bool` | whether the endpoint declares at least one input-constraint semantic property |
 | `input_constraints(properties) -> tuple[SemanticProperty, ...]` | the properties classed as input constraints, in declaration order |
 | `register_builtin_phase_extensions()` | the composition root (`phase_extension_builtins.py`, at the package root) that registers the built-in `semantic` extension; the package `__init__` calls it once |

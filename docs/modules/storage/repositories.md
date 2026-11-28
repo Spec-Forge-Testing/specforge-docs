@@ -70,6 +70,8 @@ exceptions:
 | `run_endpoint_stats` | `truncation_detail` is null when there is no truncation reason | `TruncationQualifierWithoutReasonError` |
 | `run_producer_exclusions` | `disposition` is in `PRODUCER_EXCLUSION_DISPOSITIONS` | `InvalidDispositionError` |
 | `run_producer_notes` | `kind` is in `PRODUCER_NOTE_KINDS` | `InvalidProducerNoteKindError` |
+| `run_identity_sessions` | `standing` is in `IDENTITY_STANDINGS` | `InvalidIdentityStandingError` |
+| `run_identity_sessions` | `unchecked_reason`, when set, is in `UNCHECKED_REASONS` | `InvalidUncheckedReasonError` |
 | `findings` | `rule_basis`, when set, is in `RULE_BASES` | `InvalidRuleBasisError` |
 
 `RunRepository.create` checks in the order of the table: status, then oracle
@@ -162,6 +164,8 @@ others.
 | `RunProducerNotesRepository` | `producer_notes` | `create(record)` | `int` | `InvalidProducerNoteKindError` |
 | | | `list_by_run(run_id)` | `list[RunProducerNoteRecord]` in stored order | — |
 | | | `count_by_run(run_id)` | `int`, without reading the notes | — |
+| `RunIdentitySessionsRepository` | `identity_sessions` | `create(record)` | `int` | `InvalidIdentityStandingError`, `InvalidUncheckedReasonError` |
+| | | `list_by_run(run_id)` | `list[RunIdentitySessionRecord]` in stored order | — |
 | `ReplayDefectVerdictsRepository` | `replay_defect_verdicts` | `create(record)` | `int` | — |
 | | | `list_by_run(run_id)` | `list[ReplayDefectVerdictRecord]` in stored order | — |
 | | | `list_by_analysis(analysis_id)` | `dict[int, list[ReplayDefectVerdictRecord]]`: every replay's verdicts by run id, each in stored order | — |

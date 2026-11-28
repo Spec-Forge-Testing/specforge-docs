@@ -183,10 +183,19 @@ no resilience attack. The identity's share of the work goes unsent rather than
 being sent anonymously.
 
 **The suspect.** On a renewal or a retirement the run names the operation
-suspected of ending the session: the latest write (an unsafe method answered `2xx`
-or `3xx`) sent before the streak's first `401`, the identity's own first, then
-any identity's. The run remembers the last `SUSPECT_WRITES_KEPT` (32) writes per
-identity. The suspect is `marked` when it was already known to end the session.
+suspected of ending the session: a write (an unsafe method answered `2xx` or
+`3xx`) sent before the streak's first `401`, looked for in this order
+(`choose_suspect`, `runtime/sessions/suspect.py`):
+
+1. the latest write, by any identity, to an operation the run takes for a
+   [session ending](session-endings.md): a logout another identity sent ends a
+   shared session too;
+2. the identity's own latest write;
+3. any identity's latest write.
+
+The run remembers the last `SUSPECT_WRITES_KEPT` (32) writes per identity. The
+suspect is `marked` when it was already known to end the session
+([ADR-235](adr/sessions.md#adr-235)).
 
 **The event.** Each renewal and retirement emits `CredentialLost` (`identity`,
 `outcome` `retired` or `renewed`, `suspect_endpoint_id`, `suspect_identity`), which

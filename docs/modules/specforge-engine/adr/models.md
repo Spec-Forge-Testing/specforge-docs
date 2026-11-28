@@ -497,3 +497,250 @@ Findings, rule ids and `request.poisoned_field` name nested fields by path
 array); those of top-level fields do not change. A key literally named like an
 index is told apart from an index in the engine, and on the wire both spell the
 same: the replay settles it by trying the whole key first.
+
+---
+
+## ADR-229 — A field of several scalar types is one contract with a branch per type, and invalid means invalid for every branch { #adr-229 }
+
+**Status:** accepted · `models/contracts/strategies/base.py`, `models/contracts/normalization.py`, `models/schema.py`, `policy/validators.py`, `strategy_compiler/fields/default/union.py`, `strategy_compiler/fields/default/invalid.py`, `shared/union_branches.py`, `shared/wire/carried.py`; core `services/fuzz/projection/union.py`
+
+### Context
+
+FastAPI and Pydantic publish a `Decimal` as `anyOf` a number and a string, and
+OpenAPI 3.1 lets a schema list several types. A field contract of one type per
+value projects such a field with no type at all: a top-level parameter is refused
+as *"missing a 'type' field"* and its endpoint goes unfuzzed, and a body field
+falls to the generic JSON Schema fallback, which draws values the oracles cannot
+judge by type. Amounts are spelled this way, and amounts are what a business rule
+about totals, balances and limits reads.
+
+### Decision
+
+**A union node holds scalar branches.** `BaseStrategyContract.any_of` carries two
+or more branches, each a `string`, `integer`, `number` or `boolean` with the
+keywords of its own type. The node keeps what applies to the field whatever its
+type (requiredness, nullability, seeds, provenance marks), and the model refuses
+any other split. The core projects a scalar `anyOf`, and a list of scalar types,
+into that node; a `null` alternative makes the node nullable.
+
+**Every reader asks "some branch".** Conformance, a seed's fit, the shape check
+and a text read off the wire each accept a value when one branch does; a request
+value provably breaks the field only when no branch validates it, and its
+mismatch cites `anyOf` with every branch.
+
+**Invalid means invalid for every branch.** The invalid phase sends only what no
+branch accepts: by type, and by a branch's constraint only when every other branch
+rejects the value too. The valid phase favours the first numeric branch
+(`UNION_NUMERIC_SHARE_PERCENT`, 70) so a `Decimal` mostly receives amounts.
+
+### Rejected
+
+- **Picking one branch.** Reading a `Decimal` as a number alone would report a
+  correct server that accepts `"12.50"` as accepting an invalid value, and never
+  try the text the API also takes.
+- **Modelling `oneOf` the same way.** `oneOf` promises that exactly one branch
+  matches, and a numeric text matches a string branch and, read leniently, a
+  number branch; drawing values that keep that promise is a different generator.
+- **Branches of any type.** An object or array branch needs its own properties,
+  items and leaves; scalar branches cover the spellings that occur and keep one
+  value per field.
+- **Leaving it to the JSON Schema fallback.** The fallback draws valid values only,
+  has no boundary or invalid phase, and gives the oracles nothing to judge a type
+  by.
+
+### Consequences
+
+Endpoints with `Decimal` and other scalar-union fields are fuzzed in every phase,
+and a finding on such a field names the union it broke. A query or path union with
+a string branch has no invalid draw, since any text could be that branch. A union
+field never rotates in a control request. `oneOf`, and unions holding an object or
+an array, keep the reading they had.
+
+---
+
+## ADR-230 — A rule, a seed and a hint may name an array element by its index, and a key alone still maps over every element { #adr-230 }
+
+**Status:** accepted · `models/runtime/declared_schemas.py`, `runtime/oracles/semantic/resolution.py`, `runtime/fuzzers/stateless/seed_sends.py`, `shared/field_addressing.py`; core `services/fuzz/projection/field_names.py`, `services/fuzz/projection/semantic.py`, `services/fuzz/projection/seed_cases.py`, `services/fuzz/projection/hints.py`
+
+### Context
+
+A producer reads a handler that checks the first line of an order, or a total
+against each line, and writes `lines.0.quantity` or `lines[0].quantity`. A field
+path that stops at an array cannot say that: a rule naming an element does not
+project, a seed case for one element is dropped as an unknown field, and an attack
+hint on it is left out. The engine addresses elements by index for the poisoned
+field ([ADR-173](#adr-173)); the paths a producer writes need the same reach.
+
+### Decision
+
+**An index segment names one element.** In a business rule, a seed case's value
+and an attack hint, a decimal segment with no leading zero (`0`, `12`) on an array
+names that element. The core writes `lines[0].quantity` as `lines.0.quantity` and
+checks the path against the declared properties and elements.
+
+**A key segment on an array maps over every element**:
+`lines.quantity` in a rule is the list of every line's quantity, which an
+aggregation such as `sum` reads.
+
+**Each reader applies it its way.** The rule's evaluation resolves the index in
+the value it judges, and an index past the end of the array leaves the rule
+undecided. A seed is written at that index of a draw that holds a place for it,
+and the seeds of one case land on one draw together. A hint marks the element's
+schema, which an array declares once for all its elements, so it reaches that
+field in every element.
+
+### Rejected
+
+- **Reading an index as a key.** A rule about `lines.0` would never resolve, and
+  the model's intent would be lost.
+- **Requiring the producer to write paths without indexes.** A rule about the first
+  line is a rule about the first line; mapping it over every line changes what it
+  says.
+- **Bracket spelling inside the engine.** One spelling, the dotted one the trace
+  and the findings already use, keeps every reader on one path syntax.
+
+### Consequences
+
+A produced contract that names elements is adopted whole, and its rules about one
+element are judged. A key literally spelled as a decimal number on an array is
+read as an index; on an object it is still that key.
+
+---
+
+## ADR-237 — A response rule reads the request through a source on its reference, judged only on a request sent as declared { #adr-237 }
+
+**Status:** accepted · kernel `specforge_contracts/semantic.py`; `shared/field_references.py`, `runtime/oracles/semantic/oracle.py`, `runtime/oracles/semantic/read_back.py`, `runtime/oracles/semantic/scope.py`, `runtime/oracles/declared_request.py`, `policy/validators.py`, `runtime/findings/redaction/sanitize.py`; core `services/fuzz/projection/semantic.py`, `services/finding_summary/sentences/common.py`
+
+### Context
+
+Many defects of a business API are a relation between what was sent and what came
+back: a withdrawal pays out more than was asked, a transfer debits a different
+amount, a created record returns a field changed. A rule that reads only the
+response, or only the request, cannot say any of these, and a model told to leave
+such a rule out loses the bug with it.
+
+Reading the request from a response rule has a trap of its own. The fuzzer sends
+wrong values on purpose: a poisoned field, a value of another type, a body the
+contract does not declare. A rule that compares the response with such a request
+would blame the server for the fuzzer's own value.
+
+### Decision
+
+**The reference says where it reads.** `FieldReference` takes an optional
+`source`, whose only value is `request`. Omitted, the reference reads the rule's
+own scope, and a reference without it is written without the key, so a stored
+contract reads back unchanged. In an input rule the source is redundant and adoption drops
+it.
+
+**It names a field the request declares.** Projection resolves the reference
+against the request's fields, as it resolves an input rule's, and a name the
+request does not declare fails the rule like any unknown field.
+
+**It reads only a request sent as declared and poisoning nothing.** The oracle
+reads the request back only when every field was sent as its contract declares,
+the body as declared, a credential went out where the endpoint requires one, and
+neither the exchange nor the request poisoned a field. Otherwise every request
+reference is undetermined. The zones merge without precedence: a name sent in two
+zones with two values is undetermined.
+
+**The finding marks what came from the request.** An observed value read from the
+request is keyed `request:<path>`, and the summary says "`amount` in the request =
+5". Redaction judges such a key by its path.
+
+### Rejected
+
+- **A third property class for request-response rules.** A rule mixes both sides
+  in one expression; a class would still need each reference to say where it reads.
+- **A prefix in the field's path (`request.amount`).** It collides with a response
+  field named `request`, and every path reader would have to parse it.
+- **Judging the rule on every request.** A poisoned or mistyped value is what the
+  fuzzer sent, not what the server was asked to honour; a finding on it would be
+  false.
+- **The input scope's zone precedence.** It picks one of two different values, and
+  the rule might mean the other.
+
+### Consequences
+
+A response rule can relate the answer to the request, and a model is asked for
+such rules. They are judged on the requests the run sends as declared, never on
+one that poisons a field. A request reference never turns a fuzzer's value
+into a finding; the rule counts undecided there, and the run lists it among the
+[rules it could not decide](../engine-internals.md#rules-the-run-could-not-decide)
+when no response decided it.
+
+---
+
+## ADR-241 — A role-only policy names the roles any one of which admits a caller { #adr-241 }
+
+**Status:** accepted · Refines [ADR-053](engine.md#adr-053) · kernel `specforge_contracts/access.py`; `models/runtime/access.py`, `runtime/runners/access_identities.py`, `runtime/runners/auth/planners.py`, `runtime/runners/resilience/identity.py`, `runtime/oracles/access_control.py`; core `services/finding_summary/sentences/access.py`
+
+### Context
+
+Real guards often admit several roles: `require_role("teller", "manager")`, or an
+`if user.role not in (...)`. A policy that names one role cannot say so. Forced to
+pick one, a model names the first, and the run would cross the others as
+unprivileged callers: their legitimate `2xx` would read as a bypass of a correctly
+guarded endpoint.
+
+### Decision
+
+**The policy lists its roles.** `EndpointAccess.required_roles` is a non-empty list
+of non-empty roles, each named once, any one of which admits a caller. A contract
+written with `required_role` is still read, as a list of that one role; naming both
+is refused.
+
+**The crossing follows the list.** The creator of what the endpoint acts on is the
+first declared valid identity holding any of the roles; the run crosses every valid
+identity that holds none of them, and the anonymous request. `required_role_unheld`
+keeps its name and means that no valid identity holds any of them. The resilience
+battery goes out under the first live holder of any of them.
+
+**The finding names them all.** `observation.expected.roles` is the list, and the
+summary says "requires one of the roles `teller` or `manager`". A finding stored
+with the single `expected.role` is still told.
+
+### Rejected
+
+- **Keeping one role and adding `other_roles`.** Two fields for one list, and the
+  coherence rules would have to cover both.
+- **A role hierarchy.** Roles stay exact, case-sensitive strings; a hierarchy is
+  something no contract states.
+
+### Consequences
+
+An endpoint that admits several roles is crossed by the callers it refuses and
+never by one it admits. A contract that names one role is a list of one. A model's
+contract writes the list; the prompt asks for every role the code admits.
+
+---
+
+## ADR-247 — An access finding of a single-role policy carries `role` beside `roles` { #adr-247 }
+
+**Status:** accepted · Refines [ADR-241](#adr-241) · `models/runtime/access.py`, `runtime/oracles/access_control.py`; core `services/finding_summary/engine_spellings.py`, `services/finding_summary/sentences/access.py`
+
+### Context
+
+A `role_only` finding names the roles any one of which admits a caller, as the
+list `observation.expected.roles` ([ADR-241](#adr-241)). A client that reads a
+finding's single `expected.role` would find nothing on every finding of a policy
+that names one role, which is most of them.
+
+### Decision
+
+**Keep the single role where there is one.** When the policy names exactly one
+role, `observation.expected` carries both `roles`, a list of one, and `role`, that
+role (`AccessExpectationKey.ROLE`). When it names several, only `roles`. The
+core's summary reads `roles` when present, and `role` from a finding that has only
+that key.
+
+### Rejected
+
+- **Only `roles`.** One key fewer, and a breaking change on the wire for every
+  reader of the one role.
+- **`role` as the first of several.** It would name one admitted role as if it were
+  the only one.
+
+### Consequences
+
+The change is additive: every finding carries `roles`, and a single-role finding
+reads as it did to a client that knows only `role`.

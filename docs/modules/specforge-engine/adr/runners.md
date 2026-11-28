@@ -1195,3 +1195,175 @@ without them is checked identity against identity, since a file without `tenant`
 crosses every other identity. With a single tenant declared on every identity, an `owner_only`
 endpoint is crossed by the anonymous request and the invalid identities alone.
 `role_only` and the resilience battery do not read the tenant.
+
+---
+
+## ADR-233 — An endpoint whose minimal valid request hangs twice at a live target is one finding and its own cut { #adr-233 }
+
+**Status:** accepted · Refines [ADR-132](engine.md#adr-132) · `runtime/fuzzers/stateless/streak_verdict.py`, `runtime/fuzzers/stateless/unresponsive_endpoint.py`, `runtime/fuzzers/stateless/folding.py`, `runtime/fuzzers/stateless/state.py`, `runtime/runners/stateless.py`, `models/runtime/invariant.py`, `models/runtime/trace.py`
+
+### Context
+
+A streak of timeouts at a target that answers its liveness probe has three
+readings: inputs that make the server slow, an endpoint that hangs on everything,
+or a server still busy with the run's own load. The run sends the endpoint's
+minimal valid request as a control: answered, the timeouts are the inputs' doing
+and each is an `input_induced_timeout`. An infrastructure cut on an unanswered
+control would say the target failed the run, report nothing, and read the same for
+an endpoint that never answers as for a congested server.
+
+### Decision
+
+**A `stateless` run gives the control a second chance.** When the minimal valid
+request times out, the run waits one request timeout, so the API can drain what
+the run sent, and sends it again. Answered, the timeouts are judged per input.
+
+**A second timeout at a live target is a finding.** The run probes again; when the
+API still answers, the endpoint is reported as one `unresponsive_endpoint` finding
+(crash, high) on that control, the streak's kept timeouts are dropped as symptoms
+of it, and the endpoint stops with `endpoint_unresponsive` while the run goes on.
+A dead target is `target_down`, and a cancellation during any of it is
+`cancelled`.
+
+**The finding is confirmed by re-sending it.** It is `confirmed` when the minimal
+request hangs again and `flaky` when the endpoint has started answering.
+
+### Rejected
+
+- **A finding on the first timed-out control.** A server with few workers still
+  busy with the run's hung requests would be reported unresponsive.
+- **One `input_induced_timeout` per kept timeout.** The inputs did not cause it:
+  the simplest request hangs too, and five findings would count one defect five
+  times.
+- **Cutting the whole run.** The rest of the API answers and can still be
+  verified.
+- **The same in `performance`.** A load run's timeouts are what it measures under
+  concurrency; there the hang stays an `infrastructure_abort` cut, and the latency
+  oracles judge what answered.
+
+### Consequences
+
+An endpoint that never answers is reported as a defect of high severity, and the
+run still covers the other endpoints; the run is `truncated` and its signal
+`degraded`, since that endpoint was not explored. Each hung endpoint costs up to
+two controls, one pause and one probe. A replay cannot see the invariant again,
+since it judges without the contract.
+
+---
+
+## ADR-240 — An authenticated resource is probed from another tenant of the same role, and a success stands unverified unless its controls refute it { #adr-240 }
+
+**Status:** accepted · Extends [ADR-222](#adr-222) · `runtime/runners/auth/tenancy.py`, `runtime/runners/auth/tenant_controls.py`, `runtime/runners/auth/crossing.py`, `runtime/runners/auth/planners.py`, `runtime/runners/auth/runner.py`, `runtime/runners/provisioning/plan.py`, `runtime/oracles/access_control.py`, `models/runtime/access.py`; core `services/finding_summary/sentences/access.py`
+
+### Context
+
+The most damaging access defect of a multi-tenant API is a resource of one
+organization served to another. The endpoints that leak it rarely declare
+`owner_only`: they ask for a logged-in caller (`authenticated`) and look the
+resource up by its id, forgetting to scope the lookup to the caller's tenant.
+Crossing such an endpoint with the anonymous request and invalid credentials alone
+never asks for one tenant's resource as another.
+
+A success there is not always a defect. A tenant's administrator may read across
+tenants by design; an endpoint may answer the same for any id (a public catalog
+behind a login); a lookup may return an empty page rather than refuse. The model
+says nothing about tenants: the project's identities file does.
+
+### Decision
+
+**The probe runs where tenants are declared.** On an `authenticated` endpoint whose
+path names a resource the run creates, when two tenants each declare a valid
+identity of the same role, the first such identity creates the resource and each
+identity of another tenant with that role asks for it, after the policy's own
+callers. Without such a pair, or when the resource cannot be created, the endpoint
+is crossed by its policy alone.
+
+**The roles must match.** Only an identity holding the creator's role, or both
+holding none, is a caller: a success across tenants by a different role may be
+that role's purpose.
+
+**One caller on a write.** A read is sent under every caller; a write only under
+the first declared, since the first write may change or remove the resource.
+
+**A success stands unverified until a control refutes it.** It is an
+`access_control` finding under the rule `tenant_isolation`, with `creator`,
+`tenant` and `caller_tenant` in `expected`, and no grounds. A success of the
+anonymous request or of an invalid credential on the same resource refutes it. A
+read is sent once more under the same caller with the resource's id at the value
+the endpoint draws: the same success with the same body refutes it; anything else
+leaves it unverified. A read answered with an empty body is no finding. It is never
+`confirmed`, and never an LLM suspicion.
+
+**A write takes no control.** The id a write's endpoint draws may name a resource
+the run did not create, and the run never writes on one.
+
+### Rejected
+
+- **Confirming a success outright.** A cross-tenant role, an id-blind endpoint or a
+  shared resource make a correct API answer `2xx`; the run cannot tell these from a
+  leak, so it asks for a review.
+- **Crossing every identity of another tenant whatever its role.** An
+  administrator's legitimate reach would read as a leak.
+- **Inferring tenants from the model or the data.** The model sees one handler,
+  not the deployment's organizations; the project knows them.
+- **Controlling a write with a drawn id.** It could modify data of a resource the
+  run did not create.
+
+### Consequences
+
+A run whose identities declare tenants finds a cross-tenant leak on endpoints that
+only require a login, and reports it as a finding to review, with what refutes it
+when the controls do. A run without tenants sends no probe. Each
+probed endpoint costs one request per caller of another tenant on a read, one on a
+write, one control per read a caller reached, and the resource's creation.
+
+---
+
+## ADR-246 — A stateless run sends each listed boundary edge of each field once, before it draws { #adr-246 }
+
+**Status:** accepted · Refines [ADR-115](compiler.md#adr-115) · `strategy_compiler/fields/default/boundary.py`, `strategy_compiler/fields/generation_phase.py`, `strategy_compiler/fields/registry.py`, `strategy_compiler/poison_target.py`, `strategy_compiler/zone.py`, `strategy_compiler/body.py`, `models/runtime/engine_input.py`, `runtime/fuzzers/stateless/edge_sends.py`, `runtime/fuzzers/stateless/holders.py`, `runtime/fuzzers/stateless/example_counts.py`, `runtime/fuzzers/stateless/constants.py`
+
+### Context
+
+The `boundary` phase poisons one field per request with one of its edges: a
+length at or past a bound, a word edge, a declared bound and its neighbours. Each
+drawn example picks the field and the edge at random. An endpoint with a dozen
+fields and a few dozen boundary examples sends some edges twice and never sends
+others, and which ones change from one seed to the next. The edge that breaks an
+endpoint is often a single value, `maximum + 1` on one field.
+
+### Decision
+
+**The compiler publishes what it can list.** A phase registers, beside its
+candidates, the finite list of values they sample (`GenerationPhase.edges`;
+`boundary_edges` for `boundary`). Each part's `CompiledRequestPart.boundary_edges`
+holds one `FieldEdges(path, values)` per field the phase poisons from such a list,
+kept to what its wire can send. An array, an object or a value drawn from an open
+space lists none.
+
+**The stateless fuzzer sends them first, once each.** Up to half of the phase's
+examples (`EDGE_SHARE_OF_PHASE`) go to the listed edges, a round at a time across
+the fields, each field's list taken from both ends inward, dealt across the
+identities' passes so each edge goes out once. Each edge is set on the endpoint's
+simplest valid request, or on the zone's simplest valid draw that has a place for
+the field; a field no draw holds is left to the drawn examples, and is searched for
+once per endpoint. The rest of the phase is drawn.
+
+### Rejected
+
+- **Sending every edge, whatever the budget.** A wide endpoint lists more edges
+  than its phase has examples; the drawn half is what varies the other fields the
+  edges' simplest requests keep fixed.
+- **Each edge once per identity.** It multiplies the phase by the identities for
+  values whose answer rarely depends on the caller.
+- **One field's edges, then the next field's.** A short budget would cover the
+  first fields only; taking the fields in turn spends it on every field's
+  outermost edges first.
+
+### Consequences
+
+A `stateless` run sends the outermost edges of every field it can list, whatever
+the seed, within the same budget. The drawn half of the phase is smaller, so a
+field with many edges is drawn less often past what was listed. A `performance`
+run, which explores through the same fuzzer, keeps its `boundary` phase drawn. The
+compiler publishes the list of the one phase `EDGE_PHASE` names, `boundary`.

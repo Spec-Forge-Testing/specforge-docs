@@ -1112,3 +1112,53 @@ both ways: a value that breaks one can be a finding, and a value that keeps one
 can show a case or a conformance. What backtracking already decided is decided
 as before.
 
+
+---
+
+## ADR-232 — A stored secret a response returns is a finding even when its schema declares it { #adr-232 }
+
+**Status:** accepted · `shared/sensitive_names.py`, `runtime/oracles/security/sensitive_data.py`, `runtime/oracles/response_walk.py`, `runtime/oracles/builtin.py`; core `services/finding_summary/sentences/security.py`
+
+### Context
+
+`sensitive_data_exposure` reports a secret-looking key a response does not declare
+([ADR-158](#adr-158)). An API that returns a user's `password_hash`, or a service
+key's `private_key`, and declares it in the response schema escapes that rule:
+the leak is documented, so it is not undeclared. Such material is never meant to
+leave the server. A plaintext password or a token is different: an API may return
+a token on purpose, and a schema that declares it says so.
+
+### Decision
+
+**A second rule judges stored secrets, declared or not.** `StoredSecretOracle`
+reports, under `sensitive_data_exposure`, every key of a `2xx` body whose name
+`is_stored_secret_name` takes for derived or private material: a password or PIN
+word beside `hash`, `digest` or `salt`; a credential key's hash; `hashed` or
+`encrypted` before a password word; a name ending in a private, signing,
+encryption, master or HMAC key. Its rule id is `stored_secret.response.<key>`, so
+it is a finding apart from the undeclared rule's `response.<key>`.
+
+**It judges where the endpoint declares a response**, any `2xx`, whatever the
+status's body schema says, under a caller the endpoint admits.
+
+**It looks at a value once, for its type.** A non-empty string that is not only
+mask characters holds a secret; `"********"`, `""`, `null` and non-strings do not.
+The value is never logged or reported: the finding lists pointers.
+
+### Rejected
+
+- **Widening the undeclared rule to declared keys.** Every declared `token` or
+  `password` in a login answer would be a finding, and the rule would accuse APIs
+  of doing what they document on purpose.
+- **Judging the value's shape (a bcrypt prefix, a PEM header).** It would read
+  secret values, and an unknown hash format would pass.
+- **A new invariant.** The defect is a sensitive value in a response; one
+  invariant keeps the report's category, severity and redaction for it, and the
+  rule id tells the two rules apart.
+
+### Consequences
+
+A response that returns a password hash or a private key is reported whether or
+not the schema declares it, and a masked value is not. A name with no word
+boundary (`passwordhash`) is not a stored secret, and is judged only when
+undeclared. An endpoint without a response contract is not judged by this rule.

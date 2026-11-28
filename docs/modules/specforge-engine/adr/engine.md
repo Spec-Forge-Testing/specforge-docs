@@ -3817,3 +3817,140 @@ pauses when it hangs, about 33 s at the default 10 s timeout. A target that miss
 one answer keeps its run, and the run keeps the findings it would otherwise have
 left unverified. Neither the known-good request nor the `HEAD`s enter the trace or
 the request totals.
+
+## ADR-231 — A numeric string is compared and aggregated as a number, and two spellings of one amount leave equality undecided { #adr-231 }
+
+**Status:** accepted · `runtime/oracles/semantic/evaluator.py`
+
+### Context
+
+Many APIs send an amount as a string (`"19.90"`), and a business rule compares it
+or sums it: `total == sum(lines.amount)`, `max(lines.amount) <= limit`. Summed or
+ordered as text, `"100.00"` sorts below `"9.00"` and a sum of strings is a
+concatenation, so a correct total reads as a broken rule. Read as a float,
+`"0.10"` plus `"0.20"` is not `"0.30"`. And two strings can spell one amount
+differently: a server that stores `747.0` and answers `"747.00"` has not changed
+the value, while a code such as `"007"` and `"7"` is not the same code.
+
+### Decision
+
+**A numeric string takes part as a `Decimal`.** A string that spells a finite
+decimal number joins arithmetic, ordering, and the aggregations `sum`, `avg`,
+`min` and `max` as an exact `Decimal`, beside plain numbers. An aggregation whose
+items cannot all be read as numbers is undecided, never a finding.
+
+**Two numeric strings of one value spelled differently leave `==` and `!=`
+undecided.** The same spelling is equal, and two strings of different values are
+unequal, as text would say; only the case where text and number disagree is left
+open.
+
+### Rejected
+
+- **Floats.** Binary rounding makes exact money rules fail on correct servers.
+- **Comparing every pair of numeric strings as numbers.** `"007"` and `"7"` would
+  be equal, and a rule over codes or identifiers would pass a server that changed
+  them.
+- **Comparing them as text.** `"747.0"` against `"747.00"` would accuse a server of
+  breaking an amount it kept.
+
+### Consequences
+
+Rules over amounts sent as strings are decided, and an exact total is equal to the
+sum of its lines. A rule whose only disagreement is the spelling of one amount
+says nothing rather than accuse the API; [rules the run could not
+decide](../engine-internals.md#rules-the-run-could-not-decide) count it as
+undecided.
+
+---
+
+## ADR-238 — A rule rounds a number exactly, and leaves a tie undecided { #adr-238 }
+
+**Status:** accepted · Extends [ADR-231](#adr-231) · kernel `specforge_contracts/semantic.py`; `runtime/oracles/semantic/rounding.py`, `runtime/oracles/semantic/numeric.py`, `runtime/oracles/semantic/evaluator.py`
+
+### Context
+
+An API that charges tax, converts a currency or splits a payment rounds its result.
+A rule that says "the total is the subtotal plus its tax" without the rounding is
+broken by every correct answer that rounded; one written with a tolerance accepts
+wrong answers near it. The rounding itself is ambiguous at one point: a value
+exactly halfway between two results rounds up under half-up and to the even digit
+under the banker's rule, and nothing in the code a model reads says which one the
+server's library applies.
+
+### Decision
+
+**A node rounds.** `{"kind": "round", "value": <node>, "digits": n}` rounds a
+number to `n` decimal places, `0` to `12`, `0` when omitted. The value is rounded
+in decimal, from its written form, so `19.9` is `19.9`, never `19.899999...`.
+
+**A tie is undetermined.** A value exactly halfway between two results is
+undetermined, and so is a JSON float within one part in 10^12 of its size from a
+tie, the noise binary arithmetic leaves. Away from a tie every round-to-nearest
+mode gives the same result, and the rule is decided.
+
+**Anything that is not a finite number is undetermined**, as any other arithmetic
+on it is.
+
+### Rejected
+
+- **A tolerance on the comparison.** It accepts a wrong cent and has no right size
+  across currencies and magnitudes.
+- **Picking a rounding mode.** It would accuse every server that uses the other
+  mode, on exactly the values a tie produces.
+- **A `digits` past 12.** No business amount is kept past it, and a model asking for
+  more is writing something else.
+
+### Consequences
+
+A rule can state an amount the way the code rounds it, and it is decided on every
+value but a tie. A server that rounds a tie either way is never accused for it.
+
+---
+
+## ADR-239 — A rule subtracts two dates of one shape in days, and leaves equality between a container and a value undecided { #adr-239 }
+
+**Status:** accepted · Extends [ADR-231](#adr-231) · `runtime/oracles/semantic/moments.py`, `runtime/oracles/semantic/evaluator.py`
+
+### Context
+
+Rules over dates are among the most common a handler sets up: a booking lasts at
+most 30 nights, a loan's term is the days between two dates, a refund is allowed
+within 14 days of the purchase. Dates travel as ISO 8601 text, and a rule needs a
+way to measure the distance between two of them. A date and a date-time, or a local and a zoned date-time, also mean
+different things: which day `2026-03-01` is depends on a zone the text does not
+carry.
+
+A model also writes equalities that compare a list or an object with a single
+value (`items == 3` for a count, a field the response wraps in a list). Read
+literally, a list is never equal to a number, so `!=` would hold and `==` would
+break on every response: a finding on a healthy endpoint.
+
+### Decision
+
+**`-` between two dates gives days.** Two texts of the same shape subtract: two
+dates (`YYYY-MM-DD`) give whole days, an integer; two date-times without a zone, or
+two with one (`Z` or `±HH:MM`), give days as an exact decimal. A text matches a
+shape only whole, and only when it names a real date.
+
+**Two shapes are undetermined.** A date minus a date-time, or a zoned minus a local
+date-time, is undetermined. The other operators read dates as text.
+
+**A container against a value is undetermined.** `==` and `!=` between a list or
+an object and a string, a number or a boolean are undetermined. Two containers,
+and a container against `null`, compare as values.
+
+### Rejected
+
+- **A days node, or a date function per unit.** A difference in days covers nights,
+  terms and windows; hours are a fraction of a day, and a new node would be one more
+  kind for a model to misuse.
+- **Taking a date as midnight UTC.** It decides, by assumption, a rule the server
+  may compute in another zone.
+- **Reading a list as its length, or its single element.** It guesses what the
+  rule meant.
+
+### Consequences
+
+A rule can bound a span of time, and a model is told how. A comparison that cannot
+mean what it says is never a finding; it counts among the rules the run could not
+decide.

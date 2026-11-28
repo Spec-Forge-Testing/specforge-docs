@@ -51,8 +51,8 @@ replays alone, are the engine's.
 
 | File | Area | Covers |
 | --- | --- | --- |
-| [core.md](core.md) | the headless core | Unprobed reasons, dependency gateways, the busy guard, cancelled-run evidence, oracle scope, breached-run evidence, engine option precedence, when the inference gateway loads, the report's labels for the engine's outcomes, the run's URL, a finding's summary, replay verdicts per defect, presets, examples per endpoint, the deleted-resource transition, when a run is clean, a finding's replay behind witnesses, comparison scope, refusing a run that lacks a requirement or would verify nothing, the defect that covers an LLM suspicion, a run whose credentials were refused, saved presets and a run's preset tag |
-| [inference.md](inference.md) | contract production | Adopting a produced contract, the inference cache, approval and the spend cap, watching and cancelling production, grounding a rule in a quote |
+| [core.md](core.md) | the headless core | Unprobed reasons, dependency gateways, the busy guard, cancelled-run evidence, oracle scope, breached-run evidence, engine option precedence, when the inference gateway loads, the report's labels for the engine's outcomes, the run's URL, a finding's summary, replay verdicts per defect, presets, examples per endpoint, the deleted-resource transition, when a run is clean, a finding's replay behind witnesses, comparison scope, refusing a run that lacks a requirement or would verify nothing, the defect that covers an LLM suspicion, a run whose credentials were refused, saved presets and a run's preset tag, why an analysis's replay is inconclusive |
+| [inference.md](inference.md) | contract production | Adopting a produced contract, the inference cache, approval and the spend cap, watching and cancelling production, grounding a rule in a quote, a rule its own contract contradicts, a seed case that names its rule, a pattern the code checks on a transformed field |
 | [protocol.md](protocol.md) | the wire | How fixtures are captured, how versions are matched, one name and `null` for every reader, how `shutdown` ends a session, the strategy's one name, the `0.2` series |
 
 ## Full index
@@ -96,3 +96,6 @@ replays alone, are the engine's.
 | [ADR-217](core.md#adr-217) | core | A run whose credentials a targeted endpoint refused on every response is never clean |
 | [ADR-218](core.md#adr-218) | core | A user's presets are saved in their own store as runs checked like a fuzz request, and a run carries its preset as an uninterpreted tag |
 | [ADR-219](inference.md#adr-219) | inference | A model's rule its own contract contradicts rests on an assumption |
+| [ADR-234](core.md#adr-234) | core | An analysis's replay says why each verdict is inconclusive, and keeps the reason with the verdict |
+| [ADR-242](inference.md#adr-242) | inference | A seed case may name the rule it tests, and a case its own rule contradicts is left out |
+| [ADR-243](inference.md#adr-243) | inference | A pattern rule the quoted code checks only on the field transformed rests on an assumption |

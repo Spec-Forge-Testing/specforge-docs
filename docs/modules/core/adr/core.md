@@ -1109,3 +1109,54 @@ for good, so a client confirms it like a destructive action.
 A history view can group a chain's runs by their tag and repeat any of them by
 sending `analysis.options` back. A run stored before the tag and the options were
 kept reads `preset` `null` and `null` where its analysis does not say.
+
+---
+
+## ADR-234 — An analysis's replay says why each verdict is inconclusive, and keeps the reason with the verdict { #adr-234 }
+
+**Status:** accepted · `services/replay/rules.py`, `services/persistence/vocabulary.py`, `services/persistence/defect_verdicts.py`, `services/history/service/replays.py`, `services/report/models.py`, `controllers/results/browse.py`; storage `migrations/0027_replay_inconclusive_reason.sql`, `models/run.py`
+
+### Context
+
+A replay of a whole analysis reads `inconclusive` for very different reasons: the
+target did not answer, the credentials it was recorded with are refused, the
+server no longer answers its witnesses as recorded, the replay was cut before it
+got there, or the defect's invariant cannot be judged without the contract
+([ADR-154](#adr-154)). Each one has its own remedy. A finding's replay already
+names its reason ([ADR-194](#adr-194)); an analysis's replay gave a bare
+`inconclusive`, and a client opening it later had nothing to tell the user to do.
+
+### Decision
+
+**One vocabulary of reasons for both replays.** `InconclusiveReason` lists, in
+the order they are checked, the seven reasons of a finding's replay and two that
+only an analysis's replay meets: `not_sent`, a recorded request the replay never
+sent again or a defect whose trace held no request, and `reduced_fidelity`, a
+replay whose other requests no longer answer as recorded.
+
+**A request takes the first reason that holds; a defect takes the earliest of its
+requests'.** A recorded request that reads neither `present` nor
+`possibly_resolved` is checked for `not_sent`, `no_answer`, `credentials_refused`,
+`reduced_fidelity`, `unwitnessed` and `not_observable_without_contract`, in that
+order. A defect whose invariant the replay cannot observe is
+`not_observable_without_contract`; any other inconclusive defect takes the reason
+checked first among its requests, and `not_sent` when none was sent.
+
+**The reason is stored with the verdict.** `replay_defect_verdicts` gains
+`inconclusive_reason`, set only on an inconclusive verdict, under a CHECK of the
+nine values; `get_run` reads it back.
+
+### Rejected
+
+- **Keeping the reason in the report alone.** Retention prunes reports; the stored
+  verdicts are what `get_run` and `compare_runs` read after that.
+- **A second vocabulary for the analysis's replay.** The same reason would be
+  spelled two ways, and a client would map both.
+- **Every reason that holds.** One reason, the first checked, is the next thing to
+  do; the order puts the cheapest remedy first.
+
+### Consequences
+
+A client shows why each defect was not decided, from the `replay` answer and from
+the stored run alike. A verdict stored before the reason was kept reads `null`,
+as any non-inconclusive verdict does.

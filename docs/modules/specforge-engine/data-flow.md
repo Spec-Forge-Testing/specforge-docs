@@ -33,8 +33,8 @@ The engine-side outcome vocabularies follow the same rule:
 | Enum | Members (`.value`) |
 |---|---|
 | `ErrorCategory` | `success` · `client_error` · `server_error` · `contract_violation` · `timeout` · `availability` · `unsendable_request` · `connection_dropped` |
-| `InvariantViolation` | `not_a_server_error` · `status_code_conformance` · `response_schema_conformance` · `content_type_conformance` · `state_transition` · `latency_sla` · `latency_degradation` · `resilience_degradation` · `semantic_property` · `access_control` · `input_validation` · `information_disclosure` · `sensitive_data_exposure` · `reflected_payload` · `mass_assignment` · `input_induced_timeout` · `contract_completeness` · `undeclared_response_field` |
-| `TruncationReason` | `infrastructure_abort` · `deadline_exceeded` · `target_down` · `state_link_abort` · `generation_exhausted` · `cancelled` · `engine_failure` |
+| `InvariantViolation` | `not_a_server_error` · `status_code_conformance` · `response_schema_conformance` · `content_type_conformance` · `state_transition` · `latency_sla` · `latency_degradation` · `resilience_degradation` · `semantic_property` · `expected_rejection` · `expected_acceptance` · `access_control` · `input_validation` · `information_disclosure` · `sensitive_data_exposure` · `reflected_payload` · `mass_assignment` · `input_induced_timeout` · `contract_completeness` · `undeclared_response_field` · `unresponsive_endpoint` |
+| `TruncationReason` | `infrastructure_abort` · `deadline_exceeded` · `target_down` · `state_link_abort` · `generation_exhausted` · `cancelled` · `engine_failure` · `pass_limit_reached` · `flaky_generation` · `credentials_lost` · `endpoint_unresponsive` |
 | `FidelityLevel` | `exact` · `reduced` |
 
 ### Enums serialize as their wire value
@@ -147,8 +147,10 @@ contract that breaks them:
   at every nesting level, [ADR-112](adr/models.md#adr-112)):
     - a JSON Schema `type` array collapses to one scalar `type` plus an explicit
       `nullable`. An empty array (`type: []`) raises `StrategyCompilationError`;
-      a union of more than one concrete type raises (the compiler models one type
-      per value); a null-only array becomes `type: null`; a null member alongside
+      an array of more than one concrete type raises: a field of several scalar
+      types is spelled `anyOf`, into which the core projects such a list
+      ([Fields of several types](scalar-unions.md)); a null-only array becomes
+      `type: null`; a null member alongside
       one concrete type sets `nullable: true`, outranking a contradictory
       `nullable: false`;
     - an OpenAPI 3.0 boolean exclusive bound becomes a numeric one: `true` moves
@@ -262,7 +264,7 @@ contract producer, so it carries no contract fields. `headers={}` models an
 anonymous identity — no credentials at all, still worth a label so a 2xx from it
 is as accountable as any other. `role` names the role the identity acts under; an
 empty string is rejected, and an identity that declares no role never satisfies a
-`role_only` endpoint's `required_role`. `credential` (`CredentialKind`, default
+`role_only` endpoint's `required_roles`. `credential` (`CredentialKind`, default
 `valid`) marks whether the target should accept the identity's headers; an
 `invalid` identity carries a token the target must reject, and `ExecutionConfig`
 splits the pool into `valid_identities` and `invalid_identities` for the consumers
@@ -392,7 +394,7 @@ producer:
 | `findings_flaky` | attempted during shrinking and did not reproduce; in `resilience`, a server error its resent attacks did not get back on every resend |
 | `findings_refuted` | reproduced, and its control request showed it is not a defect: the input was not the cause, or the rejection was a state conflict ([ADR-151](adr/findings.md#adr-151), [ADR-167](adr/findings.md#adr-167)) |
 | `findings_collapsed` | not shrunk because a faithful representative of their signature stands for them |
-| `findings_unverified` | never judged: the run was cut before shrinking, no candidate could be produced, the control request got no answer or one that cannot judge it, or, in `auth`, a finding judged against the contract, which the crossing does not control |
+| `findings_unverified` | never judged: the run was cut before shrinking, no candidate could be produced, the control request got no answer or one that cannot judge it, or, in `auth`, a finding judged against the contract, which the crossing does not control, and a caller of another tenant its controls did not refute |
 | `requests_shrink` | requests the shrinking phase put on the wire (in a stateful run, Hypothesis's shrink re-sends plus the sequence minimizer's; in `resilience`, the confirmation's resends, controls and provisioning); not part of `total_requests` |
 
 `EndpointStats` mirrors the per-endpoint subset (`requests`,

@@ -72,7 +72,7 @@ unchanged.
 
 | Mode | What `last` does |
 | --- | --- |
-| `stateless` | The endpoints run in **rounds**: the endpoints that keep the session, then the `DELETE` endpoints, then the ones that end it. Each round is explored and its findings confirmed before the next starts; a `DELETE` that ends the session goes in the last round. |
+| `stateless` | The endpoints run in **rounds**: the endpoints that keep the session, then the `DELETE` endpoints, then the ones that end it. Each round is explored and its findings confirmed before the next starts; a `DELETE` that ends the session goes in the last round. When no live identity can renew its credential, each endpoint of the last round is explored by one identity, in turn ([below](#spread)). |
 | `performance` | The endpoints that keep the session, then a final round with the ones that end it, each confirmed before the next. |
 | `stateful` | The rules of the endpoints that end the session stay out of the normal passes and the reach passes. Once those are done, **final passes** run with every rule, the held ones included, on a budget of their own: at most `STATEFUL_MAX_FINAL_PASSES` (10), stopping after `STATEFUL_NO_PROGRESS_PASSES` (4) passes in a row without progress. The run's `max_passes` rises by those 10. |
 | `auth`, `resilience` | They confirm each finding as they find it, so the endpoints that end the session are only ordered last. |
@@ -92,16 +92,52 @@ before the final round retires the last identity, the run explores none of the
 endpoints that end the session and is cut `credentials_lost`, on the last endpoint
 it sent to before the re-check.
 
-!!! warning "A fixed credential does not survive the final round"
-    An identity whose credential is a fixed header cannot be renewed. Once an
-    operation of the final round ends its session, the identity is retired, and the
-    other operations of that round may go unexplored: the run says so with the cut
-    `credentials_lost` and the signal cause `endpoints_unreached`. An identity that
-    declares a [login](sessions.md#login) is logged in again, and the round goes on.
-
 The `tick` of a `stateless` run with such a round says `generating` while the
 earlier rounds are confirmed, and `confirming` only for the last one, as with the
 `DELETE` round ([events](../core/protocol/events.md)).
+
+#### Fixed credentials take turns in a `stateless` final round { #spread }
+
+An identity whose credential is a fixed header cannot be renewed: the first operation
+of the round that ends its session retires it. When no live identity can renew its
+credential once more (`RunCredentials.can_renew`), a `stateless` run gives each
+endpoint of the final round to one identity: the endpoint at position *n*, in
+exploration order, goes to the live identity at *n* modulo their count
+(`SessionEndingSenders`, `runtime/runners/rounds.py`), and that identity takes the
+endpoint's whole budget. Two fixed identities explore a logout and a token
+revocation, one each, where every identity on every endpoint would have spent both
+on the logout ([ADR-236](adr/sessions.md#adr-236)).
+
+Who can renew is asked again at each endpoint, among the identities still live
+there. None can when no identity declares a [login](sessions.md#login), and also
+when each that declares one has been retired, or has used up its
+`MAX_SESSION_RENEWALS`, by the time the endpoint is reached. While one live
+identity can still renew, every live identity explores every endpoint, as in the
+earlier rounds.
+
+##### A sender that is only refused hands the endpoint over { #hand-over }
+
+An endpoint of the final round may refuse the identity it fell on outright: a `403`
+for a role it lacks, or a `401` for a token the endpoint does not take. When every
+answer to that identity's first `RELAY_AFTER_EXAMPLES` (5) examples there is an
+access refusal (`ExecutionResult.refuses_credentials`: a `401` or `403` on an
+endpoint that requires authentication), the next live identity, in the round-robin
+order after it (`spread_relays`, `runtime/sessions/live.py`), sends the rest of the
+endpoint's examples, and is judged alike on its own first five. With no live
+identity left to take over, the one sending keeps the endpoint. The endpoint sends
+no more requests than it planned: what a sender hands over comes out of its own
+share (`Relay`, `runtime/fuzzers/stateless/relay.py`;
+[ADR-245](adr/sessions.md#adr-245)). A sender retired before its first five hands
+nothing over: the rest of the endpoint goes unsent, and its `examples_planned`
+still counts it.
+
+!!! warning "A fixed credential does not survive the final round"
+    With more operations that end the session than fixed identities, or in a
+    `performance` or `stateful` run, the identities can still all be retired before
+    the round is done, and its other operations go unexplored: the run says so with
+    the cut `credentials_lost` and the signal cause `endpoints_unreached`. An
+    identity that declares a [login](sessions.md#login) is logged in again, and the
+    round goes on.
 
 ### `skip`: never sent { #skip }
 
@@ -153,8 +189,11 @@ operation suspected of killing it was already `marked` as ending the session.
 | The words and methods the names are read by | `_SESSION_ENDING_RULES`, `core/.../services/contract/session_ending.py` |
 | The order of the sources | `resolve_session_ending`, `core/.../services/fuzz/projection/session_ending.py` |
 | Which modes run a final round | `session_ending_round` (`runtime/runners/rounds.py`), wired per runner; `_ORDERS_SESSION_ENDINGS_LAST` in `runtime/facade.py` for the modes that only order |
+| Who explores each endpoint of a `stateless` final round | `SessionEndingSenders` (`runtime/runners/rounds.py`), `spread_senders` (`runtime/sessions/live.py`) |
+| When a final-round sender hands its endpoint over, and to whom | `RELAY_AFTER_EXAMPLES` (`runtime/fuzzers/stateless/constants.py`), `Relay` (`runtime/fuzzers/stateless/relay.py`), `spread_relays` (`runtime/sessions/live.py`) |
 | The stateful final passes' budget | `STATEFUL_MAX_FINAL_PASSES`, `runtime/fuzzers/stateful/constants.py` |
 | Where `password` is read | `operation_name_terms`, `core/.../services/contract/operation_terms.py` |
 | What the `skip` hold applies to | the `SKIPPED_BY_PROJECT` row of `_FLAG_POLICIES`, `runtime/safety_guard/policy.py` |
 
-The decision behind this page is [ADR-226](adr/sessions.md#adr-226).
+The decisions behind this page are [ADR-226](adr/sessions.md#adr-226) and
+[ADR-236](adr/sessions.md#adr-236).

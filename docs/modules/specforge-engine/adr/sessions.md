@@ -307,3 +307,130 @@ verdict. Every runner that confirms follows the same rule.
 A run that loses one identity still confirms what the others found, and its
 `unverified` count says how much rests on the lost credential. A server error
 reproduced on every re-send stays confirmed whatever the identity.
+
+## ADR-235 — The suspect of a lost credential is a session-ending write first, whoever sent it { #adr-235 }
+
+**Status:** accepted · Refines [ADR-224](#adr-224) · `runtime/sessions/suspect.py`, `runtime/sessions/watch.py`, `runtime/facade.py`
+
+### Context
+
+When an identity's credential dies, the run names the write it suspects ended the
+session: the identity's own latest successful write before the `401`s, else any
+identity's. A logout or a token revocation on an API whose tokens are shared, or
+whose session is per user rather than per token, ends the session of identities
+that did not send it. Meanwhile the dead identity's own latest write is often an
+ordinary `POST` that has nothing to do with sessions. Naming it sends the user to
+mark the wrong operation.
+
+### Decision
+
+**A write to an operation the run takes for a session ending comes first.** Among
+the writes sent before the streak's first `401`, the suspect is the latest one, by
+any identity, to an endpoint whose `ends_session` is set; then the identity's own
+latest write; then anyone's. `marked` on the suspect says it was already known to
+end the session.
+
+### Rejected
+
+- **The identity's own write always first.** It names an unrelated write whenever
+  another identity's logout ended the session.
+- **Only session endings.** An operation nobody took for one, such as a password
+  change spelled in an unusual way, would never be suspected, and the user would
+  not learn which operation to declare.
+
+### Consequences
+
+A suspect that is `marked` points at an operation the run already runs last: the
+remedy is a login for the identity, not another `sessions.operations` entry. An
+unmarked suspect is still the operation to declare.
+
+## ADR-236 — When no identity can renew, each operation of the final round is explored by one identity, in turn { #adr-236 }
+
+**Status:** accepted · Refines [ADR-226](#adr-226) · `runtime/runners/rounds.py`, `runtime/runners/stateless.py`, `runtime/sessions/live.py`, `runtime/fuzzers/stateless/example_counts.py`
+
+### Context
+
+A `stateless` run explores the operations that end the session in a final round.
+Every live identity explores each of them. An identity with a fixed header cannot
+be renewed, so the first operation of the round that succeeds under it retires it,
+and once every identity has gone through the first logout, no one is left for the
+rest of the round: the run is cut `credentials_lost` with those operations never
+explored.
+
+### Decision
+
+**Spread the identities over the round.** When no live identity can renew its
+credential, the operation at position *n* of the final round, in exploration
+order, is explored by the live identity at *n* modulo their count. With one
+identity that can renew, or outside the final round, every live identity explores
+every operation, as anywhere else.
+
+### Rejected
+
+- **Every identity on every operation.** One operation spends every fixed
+  credential, as above.
+- **Keeping one identity in reserve.** It still dies on the first operation it
+  explores, and the order of the round decides which operations go unexplored.
+- **Re-using a retired identity.** Its credential is refused; its requests would
+  test nothing.
+
+### Consequences
+
+With as many fixed identities as session-ending operations, the whole round is
+explored; with fewer, each identity ends one session and the rest of the round is
+still cut. The one identity takes the operation's whole budget, and the others
+are not counted as starved there; a finding of the round is known under one
+identity only. A declared login keeps every identity on every operation.
+
+## ADR-245 — A final-round identity only refused access hands its operation to the next live identity { #adr-245 }
+
+**Status:** accepted · Refines [ADR-236](#adr-236) · `runtime/fuzzers/stateless/relay.py`, `runtime/fuzzers/stateless/exploration.py`, `runtime/fuzzers/stateless/carry_over.py`, `runtime/fuzzers/stateless/constants.py`, `runtime/runners/rounds.py`, `runtime/sessions/live.py`
+
+### Context
+
+With no live identity able to renew, each operation of a `stateless` final round
+is explored by one identity ([ADR-236](#adr-236)). The round-robin does not know
+what each identity may do. An operation that only an administrator may call, or
+that takes another kind of token, can fall on an identity it refuses outright:
+every request it sends is a `401` or a `403`, the operation is never explored past
+its guard, and the identity it would let in explores another operation or none.
+
+### Decision
+
+**Judge the sender on its first five examples.** At an operation of the final round
+explored by one identity, the run looks at the answers to that identity's first
+`RELAY_AFTER_EXAMPLES` (5) examples there. When there is at least one, and every
+one is an access refusal (`refuses_credentials`: a `401` or `403` on an operation
+that requires authentication), the pass stops, and the next live identity after it,
+round-robin (`spread_relays`), sends the rest of the operation's examples, judged
+alike on its own first five. With none left to take over, the last sender keeps
+the operation.
+
+**Who can renew is asked among the live identities, at each operation.** The
+spread, and with it the hand-over, applies whenever no live identity can renew
+once more: none declares a login, or each that does was retired or used up its
+renewals before the operation was reached.
+
+**The budget does not grow.** What a sender hands over leaves its share
+(`CarryOverLedger.settle(..., relayed)`), so the operation sends what it planned.
+
+### Rejected
+
+- **Every live identity on a refused operation.** It spends every fixed credential
+  on that operation, as [ADR-236](#adr-236) rejects.
+- **Choosing the sender from the declared roles.** The run knows what a role may
+  do only when a contract states an access policy; a refusal is what the target
+  actually answers, policy or not.
+- **Handing over on any refusal.** A `403` among accepted answers is what a correct
+  guard says to some drawn values; only a sender that never gets past the guard
+  explores nothing.
+- **Giving the next identity a budget of its own.** It would add requests to a
+  round whose cost the user already chose with the examples per endpoint.
+
+### Consequences
+
+An operation of the final round is explored by an identity it lets in whenever one
+is live, at the cost of the five refused examples. A sender retired before its
+five examples hands nothing over: the rest of its operation goes unsent and still
+counts in `examples_planned`. A declared login keeps every identity on every
+operation, and no hand-over runs.

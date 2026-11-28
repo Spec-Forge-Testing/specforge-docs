@@ -154,7 +154,11 @@ down (`TruncationReason.TARGET_DOWN`). The streak counts the failures the oracle
 judged: when every failure of a tripped streak is a finding (a dropped connection,
 or a timeout the poisoned field induced) and the probe answers, the endpoint is
 failing in a way the run reports, and the pass keeps exploring
-([ADR-132](adr/engine.md#adr-132)).
+([ADR-132](adr/engine.md#adr-132)). A streak of other timeouts at a live target is
+settled by the endpoint's minimal valid request: answered, each timeout is an
+`input_induced_timeout`; timed out twice, the endpoint is one
+`unresponsive_endpoint` finding, cut `endpoint_unresponsive`, and the run goes on
+([Endpoints that never answer](unresponsive-endpoints.md)).
 
 The `valid` phase draws its path and query values partly from a **run corpus**:
 the identifiers and produced values the run's own 2xx responses returned. A path
@@ -695,7 +699,7 @@ typed reason into `EndpointStats.unprobed_reason` (`UnprobedReason`):
 | `owner_producer_missing` | nothing in the run produces the owner's bundle or one its chain needs; a producer the safety guard held back counts as missing |
 | `owner_chain_cyclic` | every candidate chain of producers for the owner's bundle comes back on itself |
 | `owner_resource_unprovisioned` | every attempt to create the owner's resource failed, or its producer has no payload |
-| `required_role_unheld` | no valid identity holds the `role_only` endpoint's required role |
+| `required_role_unheld` | no valid identity holds any of the `role_only` endpoint's `required_roles` |
 | `link_target_reserved` | a state link of the endpoint, or of every producer of the owner's resource, writes a bound value into a header a caller's credentials or the transport own ([Run depth](run-depth.md#a-link-into-a-reserved-header)) |
 
 The first two are by-design skips; the other five are access preconditions the
@@ -715,7 +719,7 @@ none. A run cut short by cancellation or a dead target does not raise it
 ([ADR-102](adr/engine.md#adr-102), [ADR-213](../core/adr/core.md#adr-213)). For
 an `owner_only` endpoint the owner is always the first valid identity
 (`config.valid_identities[0]`); a `role_only` endpoint privileges every valid
-identity whose `role` equals its `required_role`, wherever it sits in the list.
+identity whose `role` is one of its `required_roles`, wherever it sits in the list.
 
 An identity may declare the `tenant` (organization) it belongs to. When the owner
 declares one, an `owner_only` endpoint is crossed **between tenants**: a valid
@@ -726,7 +730,11 @@ tenants. The core refuses an identities file that declares a tenant on some
 identities sending valid credentials and not on others (`IDENTITIES_INVALID`): a
 caller of unknown tenant could share the owner's, and its success would prove
 nothing ([ADR-222](adr/runners.md#adr-222)). Without tenants, every other identity
-crosses. `role_only` and `resilience` do not
+crosses. On an `authenticated` endpoint that acts on a resource the run creates,
+tenants add a probe: one tenant's identity creates the resource and an identity of
+another tenant, with the same role, asks for it; a success is an `access_control`
+finding under the rule `tenant_isolation`, unverified unless its controls refute it
+([Tenant isolation](tenant-isolation.md)). `role_only` and `resilience` do not
 read the tenant.
 
 An identity declared with `credential = "invalid"` (see
@@ -745,7 +753,9 @@ The package `runtime/runners/auth/` is split by the question each module answers
 | `runner.py` | `AuthRunner`: crosses the declared identities against each endpoint's declared access policy |
 | `crossing.py` | `EndpointCrosser`: crosses one endpoint — plans it, binds its owner resources, sends its crossings and judges them |
 | `plan.py` | the vocabulary of one endpoint's access plan, and the request builders that produce it; no Hypothesis |
-| `planners.py` | one planner per access policy: which bundles it needs, who creates them, and which identities it crosses |
+| `planners.py` | one planner per access policy: which bundles it needs, who creates them, and which identities it crosses; the tenant probe's planner, tried first where it applies |
+| `tenancy.py` | whether an `authenticated` endpoint is probed from another tenant, who creates its resource and who asks for it |
+| `tenant_controls.py` | how a caller of another tenant reaching a resource is ruled by its controls, and settled |
 | `registries.py` | one resource registry per identity resources are created under: a resource belongs to whoever created it |
 | `preconditions.py` | the precondition checked before anything is sent |
 
@@ -779,10 +789,14 @@ sequenceDiagram
             AR->>Pl: write the value into the consuming zone/field
             AR->>Orch: re-send under every other identity (of another tenant, when declared), and anonymously
         else role_only
-            AR->>Orch: provision what it acts on (first holder of the role)
-            AR->>Orch: send under every identity lacking the role, and anonymously
+            AR->>Orch: provision what it acts on (first holder of one of the roles)
+            AR->>Orch: send under every identity holding none of the roles, and anonymously
         else authenticated
             AR->>Orch: one anonymous probe (config headers stripped), and one under each invalid credential
+            opt tenants declared, resource the run creates
+                AR->>Orch: provision it (creator), then send under each caller of another tenant
+                AR->>Orch: control a read caller's success at the drawn id
+            end
         end
         AR->>Or: check each crossing (access_expectation)
         Or-->>AR: 2xx for an excluded caller → violation
@@ -800,15 +814,16 @@ runner does with the request depends on the policy:
 
 | Policy | What the runner sends |
 |---|---|
-| `authenticated` | one anonymous probe, with the config credential headers stripped so it is truly anonymous, plus one probe under **each** invalid identity's credential; the anonymous probe is skipped when one of those identities already sends no credential at all |
+| `authenticated` | one anonymous probe, with the config credential headers stripped so it is truly anonymous, plus one probe under **each** invalid identity's credential; the anonymous probe is skipped when one of those identities already sends no credential at all. With tenants declared, and a resource in the path the run can create, those probes go out for that resource, followed by each identity of another tenant sharing the creator's role (only the first on a write) ([Tenant isolation](tenant-isolation.md)) |
 | `owner_only` | provision the owner's resource under the **first** valid identity, capture the bundle value from the response, write it into the endpoint's consuming zone/field, then re-send under every **other** identity and once anonymously, unless one of them already sends no credential at all. When the owner declares a `tenant`, a valid identity crosses only if it declares another tenant. Invalid identities cross as ordinary non-privileged callers |
-| `role_only` | provision each resource the endpoint consumes that the run can produce under the **first** valid identity holding the `required_role`, and write it into the request (a resource nothing produces keeps the simplest value its contract gives); then send under every valid identity whose `role` is **not** the `required_role` (an identity with no role included) and once anonymously. Holders of the role are never sent; when every identity holds it, only the anonymous request goes out. Invalid identities cross as ordinary role-less callers |
+| `role_only` | provision each resource the endpoint consumes that the run can produce under the **first** valid identity holding any of the `required_roles`, and write it into the request (a resource nothing produces keeps the simplest value its contract gives); then send under every valid identity whose `role` is **none** of them (an identity with no role included) and once anonymously. Holders of any of the roles are never sent; when every identity holds one, only the anonymous request goes out. Invalid identities cross as ordinary role-less callers |
 
 A crossing is a finding when the `access_control` oracle sees a success for a
 caller the policy excludes: another identity or an anonymous request on an
-`owner_only` resource, an identity without the required role or an anonymous
-request on a `role_only` endpoint, or — on an `authenticated` endpoint — an
-anonymous request **or** a request under an invalid credential. A 2xx under an
+`owner_only` resource, an identity holding none of the required roles or an
+anonymous request on a `role_only` endpoint, or — on an `authenticated` endpoint —
+an anonymous request, a request under an invalid credential, **or** an identity of
+another tenant on a resource the run created in a tenant. A 2xx under an
 invalid identity is reported under the same `authenticated` rule, naming that
 identity; two invalid identities that both succeed produce two findings. The
 finding names the caller (`identity_label`) and the policy it broke as the rule;
@@ -818,7 +833,7 @@ declares a tenant other than the owner's. Roles compare as exact strings — no
 hierarchy, no case folding.
 
 The `role_only` precondition exists because the comparison is exact: an identity
-file that spells the role `Admin` against a `required_role` of `admin` declares no
+file that spells the role `Admin` against `required_roles` `["admin"]` declares no
 holder, so without the check the runner would cross the real administrator and
 report its legitimate 2xx as a bypass of a correctly guarded endpoint. Declaring
 an identity with exactly the required role fixes the run
@@ -844,7 +859,9 @@ a dead target or a cancellation stops provisioning too.
 
 Findings are **materialized without shrinking**: a cross-identity read is already
 its own minimal reproducer. An `access_control` finding is confirmed, since its
-control is the crossing itself, and so is a crash (`not_a_server_error`,
+control is the crossing itself, except one under `tenant_isolation`, which its own
+controls leave `unverified` or `refuted` ([Tenant isolation](tenant-isolation.md#controls)),
+and so is a crash (`not_a_server_error`,
 `resilience_degradation`), its observation being its evidence. A crossing runs the
 whole oracle chain, so its response can also break an invariant judged against the
 contract (a schema, a status code) that the crossing never controls; every such

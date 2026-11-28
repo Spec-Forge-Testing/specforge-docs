@@ -86,7 +86,7 @@ its metrics, endpoint stats and crashes stay queryable through `history` and
 ## The `report.json` schema
 
 `ReportDocument` is a frozen, `extra="forbid"` Pydantic model: a pure function
-of persisted run data, never a live object. Its `schema_version` is `1.31`.
+of persisted run data, never a live object. Its `schema_version` is `1.32`.
 The version changes when a reader must account for a new or changed field.
 
 The changelog is intentionally compact: **additive** versions preserve the
@@ -98,6 +98,7 @@ the schema table below.
 
     | Version | Compatibility | Changes |
     | --- | --- | --- |
+    | `1.32` | Additive over 1.31 | Adds the invariant `unresponsive_endpoint`, the truncation reason `endpoint_unresponsive`, and `inconclusive_reason` on each entry of `replay.verdicts` and `replay.defect_verdicts`; the `producer_notes[].kind` values `unresolved_rule` and `contradicted_by_its_rule`, the `grounds.downgraded` value `pattern_on_transformed`, the `unjudged_because` value `no_expectation`, and the `access_control` rule `tenant_isolation`. A `role_only` finding's `expected` carries `roles`, a list, and still `role` when the policy names exactly one. |
     | `1.31` | Additive over 1.30 | Adds `run.identities`, what each valid identity's credential went through; `endpoints[].ends_session`; the truncation reason `credentials_lost`; the signal cause `identities_retired`; `coverage.endpoints_never_succeeded`; the `held_back_by` value `skipped_by_project`; and the `producer_notes[].kind` `declared_login_unseeded`. |
     | `1.30` | Additive over 1.29 | Adds the `grounds.downgraded` values `contradicted_by_seed` and `contradicted_by_bounds`, and the `producer_notes[].kind` `contradicted_by_spec`. |
     | `1.29` | Additive over 1.28 | Adds `analysis.preset`, the preset the run was one of, and `analysis.options`, the options it used. |
@@ -151,7 +152,7 @@ below for the exact meaning of nested values.
     | `recurring_findings` | `undeclared_response_field` findings that show the same symptom on two endpoints or more, grouped; derived, no count changes ([recurring findings](../modules/core/protocol/run-detail.md#recurring-findings)). |
     | `defects` | One entry per crash, ordered by [`severity`](../modules/core/protocol/vocabularies.md#severity), then by the invariant's place in the engine's registry (the same order the live crash tables render): identity, reproducer, its classification, summary and evidence (see [What a finding says](#what-a-finding-says)), and what the run observed - the same shape `inspect --crash <id>` and `compare` project a crash through. Every crash carries `rule_id` and `rule_description`: the business rule the contract declared for a business-rule or access-control finding, the accepted field (`<zone>.<field>`) for an input-validation finding, the rejected field the response names (`<zone>.<field>`, or `request`) for a contract-completeness finding, or the rule the invariant enforces on its own for every other one. The HTML report labels a declared rule by its kind: **Business rule**, **Declared schema** for an input-validation finding, or **Incomplete contract** for a contract-completeness one. |
     | `unconfirmed_findings` | One entry per finding the run saw but never confirmed as a crash - see below. Empty for a replay. |
-    | `replay` | What only a replay knows - `fidelity`, `divergences`, `verdicts` (one per recorded request that violated an invariant), `defect_verdicts` (one per defect the recorded run confirmed: `finding_id`, the confirmed finding it rules on, `method`, `path`, `status_code`, `invariant_violated`, `rule_id`, `identity_label`, `verdict`) and `judged` (`oracle_scope`, `recorded_defects` and how many are `present`, `possibly_resolved` or `inconclusive`) - `null` for an original run. See [replay verdicts](../modules/core/protocol/vocabularies.md#replay-verdicts). |
+    | `replay` | What only a replay knows - `fidelity`, `divergences`, `verdicts` (one per recorded request that violated an invariant), `defect_verdicts` (one per defect the recorded run confirmed: `finding_id`, the confirmed finding it rules on, `method`, `path`, `status_code`, `invariant_violated`, `rule_id`, `identity_label`, `verdict`, and `inconclusive_reason` when the verdict is `inconclusive`) and `judged` (`oracle_scope`, `recorded_defects` and how many are `present`, `possibly_resolved` or `inconclusive`) - `null` for an original run. See [replay verdicts](../modules/core/protocol/vocabularies.md#replay-verdicts). |
 
 ### What a finding says
 

@@ -80,6 +80,7 @@ set when that endpoint's pass was cut short whether or not the run was.
 | `flaky_generation` | A stateful run's passes kept ending because the target answered differently from an earlier test case, so it stopped before a clean pass. No endpoint caused it: `run.truncation.endpoint_id` is `null`, and the `truncated` event carries no `endpoint`. |
 | `cancelled` | The client asked the run to stop. |
 | `credentials_lost` | Every identity the run sends under lost its credential mid-run, so it stopped exploring rather than send anonymously. It still confirms what it found anonymously or under an identity it did not watch; what a retired identity found stays `unverified`. The endpoint named is the one the run was sending to when the last identity was retired; when the re-check of the identities before the endpoints that end the session finds the last one lost, the run explores none of those and names the last endpoint it sent to before that re-check, in every mode. Each [`credential_lost`](events.md#the-event-catalog) event names, in `after`, the operation suspected of ending its identity's session. The API may be perfectly healthy ([Identities and sessions](../../specforge-engine/sessions.md#watch)). |
+| `endpoint_unresponsive` | A `stateless` run's endpoint left its minimal valid request unanswered within the request timeout, sent twice, the second time after waiting one request timeout, while the API kept answering its liveness probe. The endpoint is reported as one `unresponsive_endpoint` finding and its exploration stops; the run goes on to the other endpoints and ends `truncated`, naming that endpoint. In a `performance` run the same hang is still `infrastructure_abort` ([Endpoints that never answer](../../specforge-engine/unresponsive-endpoints.md)). |
 
 Every reason but `flaky_generation` names the endpoint the run was exploring in
 `run.truncation.endpoint_id`. `detail` beside it is free text for a person, or `null`. For `engine_failure` it
@@ -183,9 +184,11 @@ still ran. `vocabulary.producer_note_kinds` carries each with its label.
 | `path_parameter` | A seed case's value for a path parameter was left out: the path names a stored resource, and the fuzzer sends its edge ids (zero, negatives, each integer width and one past it) on its own. A case that set only path parameters is dropped without an `empty_seed_case` note: it loses nothing. |
 | `empty_seed_case` | A seed case left with no value to send was left out, unless every value it set was a path parameter. |
 | `assumed_over_declared` | A schema keyword the model assumed, rather than quoted, gave way to the one the spec declares on the same field; `subject` is the keyword and where it was. |
-| `unverified_quote` | A rule the model said the code or the spec states was taken as assumed: it came without a quote, its quote is not in what the model was shown, or a keyword's quote is about something else (`grounds.downgraded` says which); `subject` is the rule ([grounds](run-detail.md#grounds)). |
+| `unverified_quote` | A rule the model said the code or the spec states was taken as assumed: it came without a quote, its quote is not in what the model was shown, a keyword's quote is about something else, or the code it quotes matches the rule's pattern against the field transformed (`grounds.downgraded` says which); `subject` is the rule ([Grounding a model's rules](../grounding.md)). |
 | `contradicted_by_spec` | A transition was left out because it expects a success status the spec does not declare for its follow-up, while the spec declares another one there (and neither `2XX` nor `default`); `subject` is the transition. |
 | `declared_login_unseeded` | An identity's declared login was not sent as an example of the login operation itself, the seed case `declared_login.<label>` every other declared login adds to that operation, its secret fields as references resolved only on the wire ([Secrets a run knows](../../specforge-engine/run-secrets.md#references)). `subject` is `seed case declared_login.<label>`; `detail` says why: the login declares no field the engine takes for a secret (its values would go out in the clear), no operation of the contract is the login's method on its path, or that operation cannot be projected from its schema. A run without a producer notes it too; `method` and `path` are the operation's, or the login's own when the contract has none. |
+| `unresolved_rule` | A seed case named, in its `rule`, a business rule no rule of the adopted contract answers to exactly once: none has that id (the model wrote none, or the rule was left out on adoption), or several do. The case is kept, naming no rule; `subject` is `seed case <id>`, `detail` says which ([Grounding a model's rules](../grounding.md#seed-cases)). |
+| `contradicted_by_its_rule` | A seed case was left out because the input rule it names decides its values against what it expects: a case expecting acceptance whose values break the rule, or one expecting rejection whose values keep it. A rule that cannot decide on the case's values alone, or a response rule, never contradicts a case; `subject` is `seed case <id>`. |
 
 ## `endpoints[].unprobed_reason` { #unprobed-reason }
 
@@ -206,7 +209,7 @@ and the report document's `endpoints`; `null` when the endpoint was probed.
 | `owner_producer_missing` | Nothing in the run produces the owner's resource or one it depends on. A producer the safety guard held back counts as missing, and needs `allow_side_effects`. |
 | `owner_chain_cyclic` | The owner's resource depends on itself through its producers, in every candidate. |
 | `owner_resource_unprovisioned` | Every attempt to create the owner's resource failed, or its producer has no payload; the attempts are in the trace. |
-| `required_role_unheld` | No declared identity holds the required role. |
+| `required_role_unheld` | No declared identity holds any of the required roles. |
 | `owner_identity_missing` | No valid identity is declared to own the resource, so `resilience` sends the `owner_only` endpoint nothing. |
 | `link_target_reserved` | A state link of the endpoint, or of every producer of the owner's resource, writes a bound value into a header the credentials or the transport own, so nothing is sent: `auth` crosses nothing there, and `stateful` cannot send the producer chain of an endpoint consuming it. |
 | `link_value_never_produced` | The `stateful` exploration drew the endpoint and, with no value in its sequence, sent its producers before it, but they never returned a value it could use. The producers' requests are in the trace. |
@@ -299,7 +302,7 @@ was sent with.
 | `unchecked_reason` | Why the credential went into the run unchecked ([below](#unchecked-reason)); `null` when `standing` is `accepted`. |
 | `witness` | `{method, path}`: the request the run re-sends to tell whether the credential still works, as it stood at the end, the check's or one learned from a read answered `2xx`; `null` without one. |
 | `retired` | `true` when the target stopped accepting the credential mid-run, even on its witness, and the run went on without the identity, as `credential_lost` announced. |
-| `suspect` | `{method, path, identity, marked}`: the operation suspected of ending its session, the last write that succeeded under that identity before the credential died, or under any identity when it sent none, and the identity that sent it; `marked` is `true` when it was already known to end the session it is sent under. `null` when the identity was not retired or no write is suspected. |
+| `suspect` | `{method, path, identity, marked}`: the operation suspected of ending its session, and the identity that sent it. Among the writes that succeeded before the credential died, the latest by any identity to an operation the run takes for a session ending, else the latest under that identity, else the latest under any identity; `marked` is `true` when it was already known to end the session it is sent under. `null` when the identity was not retired or no write is suspected. |
 | `renewals` | How many times the run renewed the identity's session: it declared a login and the run logged it in again when its credential died. |
 | `session_requests` | The requests the run sent under the identity to check its credential, before the run and while it ran; never part of `metrics.total_requests`. |
 
@@ -469,14 +472,15 @@ pair a client does not know reads as the raw token.
 
 ## `contract_usage.items[].unjudged_because` { #unjudged-reason }
 
-Why a seed case that expects an outcome was sent without being judged against it,
-listed in order of precedence. The item still counts as exercised when it was
-answered, and its `judged_against_expects` is `false`.
+Why a seed case was sent without being judged against an outcome, listed in order
+of precedence: a case takes the first that applies. The item still counts as
+exercised when it was answered, and its `judged_against_expects` is `false`.
 `vocabulary.unjudged_reasons` carries each with its label and a summary in plain
 words.
 
 | Value | Meaning |
 | --- | --- |
+| `no_expectation` | It expects no outcome: it is sent and left to the other oracles. |
 | `value_left_out` | One of its values could not be sent: declared nowhere, of another type than its field's, or with no place to land. |
 | `forbidden_acceptance` | It expects acceptance of a value its field's contract forbids. |
 ## `strategy` { #strategy }
@@ -579,7 +583,7 @@ label, in this order.
 | `confirmed` | Confirmed | It reproduced and its control vouched for it: a defect, in the report's `defects`. |
 | `llm_suspicion` | LLM suspicion | It reproduced like a confirmed one, but against a rule only the model assumed (its `grounds.basis` is `assumed`): in `llm_suspicions`, never counted as a defect nor in the signal ([LLM suspicions](run-detail.md#llm-suspicions)). |
 | `flaky` | Flaky | Shrinking could not reproduce it a second time. |
-| `unverified` | Unverified | It was never retried, or its control could not judge it. |
+| `unverified` | Unverified | It was never retried, or its control could not judge it; in `auth`, a caller of another tenant its controls did not refute ([Tenant isolation](../../specforge-engine/tenant-isolation.md#controls)). |
 | `refuted` | Refuted | Its control request showed the same signal, so the input was not the cause. |
 ## `category` { #category }
 
@@ -645,7 +649,7 @@ A replay rules each request the recorded run saw violate an invariant
 | --- | --- | --- |
 | `present` | reproduced, or still violating an invariant | `present` when a recorded request at its method, path and status is |
 | `possibly_resolved` | changed, the recorded run kept there a finding the replay's contract-free oracles can observe, and a witness stands before it (below) | `possibly_resolved` only when every such request is, and the replay can observe its invariant |
-| `inconclusive` | anything else | anything else, also when no recorded request matches it |
+| `inconclusive` | anything else; [`inconclusive_reason`](#inconclusive-reason) says why | anything else, also when no recorded request matches it; [`inconclusive_reason`](#inconclusive-reason) says why |
 
 `replay.judged` counts the defect verdicts under the replay's `oracle_scope`;
 `present`, `possibly_resolved` and `inconclusive` sum to `recorded_defects`, which
@@ -688,22 +692,45 @@ earns, or loses, `possibly_resolved` ([Finding replay verdicts](finding-replay.m
 
 ## `inconclusive_reason` { #inconclusive-reason }
 
-Why a finding's replay could not tell whether the defect is still there. In
-`replay_finding`'s answer and `verify_finding_fix`'s `replay`, beside `verdict`;
-`null` unless `verdict` is `inconclusive`, and for a replay cancelled before its
-request was sent. The reasons are checked in this order and the first that holds is
-the one given; what to do for each is on
-[Finding replay verdicts](finding-replay.md#verdict).
+Why a replay could not tell whether the defect is still there; `null` unless
+`verdict` is `inconclusive`. Both kinds of replay give it:
+
+- **A finding's replay**, in `replay_finding`'s answer and `verify_finding_fix`'s
+  `replay`, beside `verdict`; also `null` for a replay cancelled before its request
+  was sent. It gives one of seven reasons, every value below but `not_sent` and
+  `reduced_fidelity`; what to do for each is on
+  [Finding replay verdicts](finding-replay.md#verdict).
+- **An analysis's replay**, beside each `verdict` of the `replay` answer's
+  `replay.verdicts` and `replay.defect_verdicts`, and of `get_run`'s
+  `replay.defect_verdicts`, where the store keeps it
+  ([A stored replay's verdicts](run-detail.md#replay)). A recorded request that
+  reads neither `present` nor `possibly_resolved` is checked for `not_sent`,
+  `no_answer`, `credentials_refused`, `reduced_fidelity`, `unwitnessed` and
+  `not_observable_without_contract`, in that order. A recorded defect whose
+  invariant the replay cannot observe is `not_observable_without_contract`;
+  otherwise, when it is `inconclusive`, it takes the reason checked first among
+  those of its requests, and `not_sent` when the trace held none where it was
+  recorded ([ADR-234](../adr/core.md#adr-234)).
+
+The values, in the order they are checked:
 
 | Value | Meaning |
 | --- | --- |
 | `state_not_rebuilt` | A step of a `stateful` finding's sequence needed a value no step sent before it returned (a producer that answered without it, rotated or not), so the finding's request was not sent: the server's state may no longer let it be built; rebuild the target and replay again. `failed_step` names the last step sent. |
+| `not_sent` | An analysis's replay stopped before it sent the recorded request again (the target went down, or the replay was cut), or its trace held no request where the defect was recorded. Bring the target up, or lift what cut the replay, and replay again. |
 | `no_answer` | The server did not answer the finding's request (down, timed out, connection dropped), or no witness answered and the request was not sent. |
 | `stale_target` | The server answered with the code from before a fix applied over the finding's handler files (`stale_reason` or `stale_target` set). |
 | `credentials_refused` | The request, recorded with credentials, now gets a `401` or `403`, and no witness proved the credentials still pass. |
 | `witness_diverged` | A witness no longer answers as recorded: the server's data, or the credentials, are not the ones the finding was recorded against. |
+| `reduced_fidelity` | In an analysis's replay, a recorded request that was no finding no longer answers as recorded (`fidelity` `reduced`): the server is not the one the defect was recorded against. Restore its data, or record a new run against the current one. |
 | `unwitnessed` | The server answered otherwise, but the trace held no witness to vouch that it still answers as recorded. |
 | `not_observable_without_contract` | The server answered otherwise, but the finding's invariant can only be judged against a contract the replay does not check. |
+
+```json
+"defect_verdicts":[{"finding_id":41,"method":"POST","path":"/transfers","status_code":500,
+  "invariant_violated":"not_a_server_error","rule_id":null,"identity_label":"alice",
+  "verdict":"inconclusive","inconclusive_reason":"credentials_refused"}]
+```
 
 ## `replay_alone.reason` { #replay-alone-reason }
 

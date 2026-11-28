@@ -36,7 +36,7 @@ measured, is the engine's [ADR-147](../../specforge-engine/adr/measurement.md#ad
 
 | File | Area | Covers |
 | --- | --- | --- |
-| [prompts.md](prompts.md) | the contract prompt | What the prompt carries besides the handler's code |
+| [prompts.md](prompts.md) | the contract prompt | What the prompt carries besides the handler's code, and what it asks the model for |
 
 ## Full index
 
@@ -44,3 +44,4 @@ measured, is the engine's [ADR-147](../../specforge-engine/adr/measurement.md#ad
 | --- | --- | --- |
 | [ADR-093](prompts.md#adr-093) | prompts | The prompt carries the declared security requirement and request-type constraints |
 | [ADR-136](prompts.md#adr-136) | prompts | The model is asked for plausible examples and defaults per field, never identifiers |
+| [ADR-244](prompts.md#adr-244) | prompts | The prompt asks for the rules a response must keep, the refusals a state implies, and the access policy the authorization code enforces |

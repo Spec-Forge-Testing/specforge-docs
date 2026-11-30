@@ -817,6 +817,16 @@ When the reproduced rejection refuses values the run had already seen accepted a
 the endpoint, the store may now hold them, and the finding is left unverified
 rather than confirmed.
 
+**A rejection that names no field is checked against the rest of the request.**
+The engine fills every field the case leaves free, and a 400 or 422 that names
+none may refuse one of those instead: a referenced record in a state that does
+not admit the operation, for instance. One control is sent, the reproduced
+request without the case's own fields (an optional one dropped, a required one
+at its simplest valid value). Rejected the same way, the case's values are not
+what the server refuses, and the finding is left unverified with that control as
+its evidence. Accepted, the finding stands confirmed. Any other answer, or a
+request that holds nothing beside the case, leaves it as it was.
+
 ### Rejected
 
 - **Judging every case sent.** A case with a value left out is another request;

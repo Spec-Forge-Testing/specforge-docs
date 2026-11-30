@@ -58,7 +58,8 @@ missing here belongs to another module:
   for verifying nothing; [ADR-215](../../core/adr/core.md#adr-215), the
   defect that covers an LLM suspicion; and
   [ADR-217](../../core/adr/core.md#adr-217), when refused credentials degrade a
-  run, are the core's.
+  run, and [ADR-250](../../core/adr/inference.md#adr-250), when an attribute an
+  access policy requires founds a defect, are the core's.
 - [ADR-136](../../semantic-inference/adr/prompts.md#adr-136), the plausible values
   the prompt asks for, is Semantic Inference's.
 
@@ -70,9 +71,9 @@ missing here belongs to another module:
 | [compiler.md](compiler.md) | strategy_compiler | How a field becomes a strategy, which leaves of a body are poisoned, and how mutation and mass assignment reach them |
 | [engine.md](engine.md) | engine | Requests and their intent, oracles, findings, counters, runners, replay, rounding and dates in a rule |
 | [measurement.md](measurement.md) | measurement | How the default numbers are measured and set, what an inferred contract adds, and how what a producer's contract gives is funded and accounted for |
-| [findings.md](findings.md) | findings | How a finding is classified, what it observed, when a value provably breaks its contract, how findings are told apart, refuted, left unverified and redacted, when one is an LLM suspicion, how a seed case and a latency finding are judged, how an accepted write is re-sent to confirm it, and a stored secret a response returns |
+| [findings.md](findings.md) | findings | How a finding is classified, what it observed, when a value provably breaks its contract, how findings are told apart, refuted, left unverified and redacted, when one is an LLM suspicion, how a seed case and a latency finding are judged, how an accepted write is re-sent to confirm it, a stored secret a response returns, and a re-send refused a permission |
 | [strategies.md](strategies.md) | strategies | What a strategy decides, the oracles it opts into, the traits each runner declares, and how what a run can find is derived |
-| [runners.md](runners.md) | runners | How far each runner reaches: what a stateful pass draws, how a consumer gets its values, when the run stops and how it tells defects apart, how a sequence is re-sent and replayed, the later echo, the stateless run corpus, refuting a whole-request rejection, the resilience base request and its confirmation, provisioning a resource, links into reserved headers, an endpoint that never answers, a resource probed from another tenant, the boundary edges sent once each |
+| [runners.md](runners.md) | runners | How far each runner reaches: what a stateful pass draws, how a consumer gets its values, when the run stops and how it tells defects apart, how a sequence is re-sent and replayed, the later echo, the stateless run corpus, refuting a whole-request rejection, the resilience base request and its confirmation, provisioning a resource, links into reserved headers, an endpoint that never answers, a resource probed from another tenant and when a read from it is confirmed, the boundary edges sent once each, the three sends before an endpoint is unresponsive |
 | [sessions.md](sessions.md) | sessions | How a credential is checked and watched, how a declared login is renewed, what a run does with the operations that end a session, how the secrets it knows stay out of what it keeps, what it confirms once an identity is lost, which write it suspects, who explores the final round, and when an identity it refuses hands an operation over |
 
 ## Full index
@@ -267,3 +268,6 @@ missing here belongs to another module:
 | [ADR-245](sessions.md#adr-245) | sessions | A final-round identity only refused access hands its operation to the next live identity |
 | [ADR-246](runners.md#adr-246) | runners | A stateless run sends each listed boundary edge of each field once, before it draws |
 | [ADR-247](models.md#adr-247) | models | An access finding of a single-role policy carries `role` beside `roles` |
+| [ADR-248](runners.md#adr-248) | runners | A read another tenant reached is confirmed on three conditions, and a write never is |
+| [ADR-249](findings.md#adr-249) | findings | A re-send refused a permission its request had is unverified, not flaky |
+| [ADR-251](runners.md#adr-251) | runners | An endpoint is unresponsive after three unanswered sends, each after a longer wait within a run-wide budget |

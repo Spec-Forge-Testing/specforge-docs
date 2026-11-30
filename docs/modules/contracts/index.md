@@ -52,7 +52,7 @@ from specforge_contracts import (
     EndpointContract, EndpointParameters, SchemaProperty,
     EndpointRisk, EndpointAttack, FieldAttack, AttackFamily,
     TransitionInvariant, ZoneLocation, SemanticProperty, PropertyClass,
-    EndpointAccess, AccessPolicy,
+    EndpointAccess, AccessPolicy, AttributeRequirement,
 )
 ```
 
@@ -74,7 +74,7 @@ kinds of content, each with its own wire dialect:
 | `attack` | `EndpointAttack` | Where to focus, which fields are sensitive, how hard (`aggressiveness`, `mutation_depth`), and the per-field hints in `field_hints` keyed by `zone.field` (`FieldAttack`) — each hint carries the payload families (`attack_profiles`) for that field | snake_case, no alias |
 | `transitions` | `TransitionInvariant` | What a follow-up request must observe after this endpoint succeeds: expected statuses, echoed fields, trigger statuses | snake_case, no alias |
 | `semantic_properties` | `SemanticProperty` | Business rules as a closed expression tree of eight node kinds discriminated by `kind`; a `field_ref` of a response rule may read the request with `"source": "request"` | snake_case, no alias |
-| `access` | `EndpointAccess` | Who may call the endpoint (`policy`: `public` / `authenticated` / `owner_only` / `role_only`); for `owner_only`, the `owner_bundle` naming the state-link bundle the endpoint consumes whose producing identity is the owner; for `role_only`, the `required_roles`, any one of which admits a caller | snake_case, no alias |
+| `access` | `EndpointAccess` | Who may call the endpoint (`policy`: `public` / `authenticated` / `owner_only` / `role_only`); for `owner_only`, the `owner_bundle` naming the state-link bundle the endpoint consumes whose producing identity is the owner; for `role_only`, the `required_roles`, any one of which admits a caller, and optionally `required_attributes`, what the caller must also hold | snake_case, no alias |
 | `seed_cases` | `SeedCase` | At most `MAX_SEED_CASES` (20) exact requests to send: an `id`, a `description`, the `values` by field, optionally the outcome it `expects` (`accepted` or `rejected`) with its `grounds`, and the `rule`, the `id` of the business rule it puts to the test | snake_case, no alias |
 
 The rule behind the two dialects: a word that exists in JSON Schema is spelled
@@ -96,6 +96,14 @@ contract written with the single `required_role` is still read, as a list of tha
 one role; naming both is rejected. `AccessPolicy` is a closed `StrEnum` (`public`, `authenticated`,
 `owner_only`, `role_only`). A role is an exact, case-sensitive string: there is
 no hierarchy, so `admin` is not satisfied by `Admin` or by a broader role.
+
+A `role_only` policy may also carry `required_attributes`, an
+`AttributeRequirement`: `names`, a non-empty list of attributes as the code names
+them (a user flag such as `is_verified`, a claim), none blank nor named twice, and
+`grounds`, what they rest on, apart from the policy's own. It is optional, and
+rejected under any other policy. A contract without it dumps, and fingerprints, as
+before. How the engine reads the names, and who it crosses, is on
+[Execution modes](../specforge-engine/execution-modes.md#required-attributes).
 
 ## Design invariants
 

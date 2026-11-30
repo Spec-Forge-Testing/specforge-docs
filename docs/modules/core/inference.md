@@ -183,9 +183,12 @@ parse counts as absent and is replaced.
     moves every key at once. The release with protocol `0.2.11` does both: the
     prompt asks for response rules, refusal transitions, seed cases that name their
     rule and the access policy the authorization code enforces, and the kernel adds
-    a request source, the `round` node and `required_roles`. Each endpoint's
-    contract is inferred, and paid for, once more on its next run with the
-    inference producer; `estimate_inference` prices it before you approve.
+    a request source, the `round` node and `required_roles`. The release with
+    protocol `0.2.12` does both again: the prompt asks for the attributes a
+    role-only policy requires and for the access the operation states when its
+    code checks less, and the kernel `0.10.0` adds `required_attributes`. Each
+    endpoint's contract is inferred, and paid for, once more on its next run with
+    the inference producer; `estimate_inference` prices it before you approve.
 
 | Control | Effect |
 | --- | --- |

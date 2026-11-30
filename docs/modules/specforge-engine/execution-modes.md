@@ -156,7 +156,7 @@ or a timeout the poisoned field induced) and the probe answers, the endpoint is
 failing in a way the run reports, and the pass keeps exploring
 ([ADR-132](adr/engine.md#adr-132)). A streak of other timeouts at a live target is
 settled by the endpoint's minimal valid request: answered, each timeout is an
-`input_induced_timeout`; timed out twice, the endpoint is one
+`input_induced_timeout`; timed out three times, the endpoint is one
 `unresponsive_endpoint` finding, cut `endpoint_unresponsive`, and the run goes on
 ([Endpoints that never answer](unresponsive-endpoints.md)).
 
@@ -167,6 +167,34 @@ changes data takes only values the run itself created, unless the run allows sid
 effects, when it may also reuse values it only read; never a value a finding
 pins. How the corpus is kept,
 pinned and evicted is on [Run depth](run-depth.md#run-corpus).
+
+A top-level request field whose schema is empty (`{}`: no type and nothing
+constraining its value), in any zone, takes any value: any JSON value in a JSON
+body, and a text, an integer, a number or a boolean where its zone carries text.
+None of its values is taken as invalid, and the field no longer keeps its endpoint
+out of the run.
+
+### Revisits { #revisits }
+
+Some requests only make sense once the run holds data: a comment whose `author_id`
+names a user the run created, the detail of an order a listing returned. Once the
+endpoints it explores first are explored and what they found is confirmed, a
+`stateless` run sends some of them again, in two rounds, before its `DELETE`
+endpoints and the operations that end the session:
+
+| Round | Sends | Under |
+| --- | --- | --- |
+| Created references | An endpoint whose object body has a top-level field naming, before a last word `id`, a resource another operation creates (`author_id`, `authorId`): each such field set to a value the run created | The first live identity that created a value for every such field of the endpoint |
+| Listed keys | A read (`GET`, `HEAD`) of one item of a collection, its path key set to a key the collection's listing returned | The caller that listed it |
+
+Each round sends an endpoint up to `REVISIT_ROUND_EXAMPLES` (8) valid requests, no
+more than its `valid` phase plans. Nothing is sent when no identity holds a created
+value for every such field, nor to an endpoint whose exploration was cut. What a
+revisit finds is reported as any other finding of the run, except that a finding
+whose signature the run already settled adds to that finding's count and is not
+settled again. A revisit sends no `endpoint_started` and announces nothing of its
+own; the rounds are in `runtime/runners/rounds.py`,
+`runtime/fuzzers/stateless/reference_round.py` and `listing_round.py`.
 
 ## Stateful
 
@@ -700,9 +728,10 @@ typed reason into `EndpointStats.unprobed_reason` (`UnprobedReason`):
 | `owner_chain_cyclic` | every candidate chain of producers for the owner's bundle comes back on itself |
 | `owner_resource_unprovisioned` | every attempt to create the owner's resource failed, or its producer has no payload |
 | `required_role_unheld` | no valid identity holds any of the `role_only` endpoint's `required_roles` |
+| `required_attribute_unheld` | valid identities hold one of the roles, but none of them declares every attribute the policy also requires ([below](#required-attributes)) |
 | `link_target_reserved` | a state link of the endpoint, or of every producer of the owner's resource, writes a bound value into a header a caller's credentials or the transport own ([Run depth](run-depth.md#a-link-into-a-reserved-header)) |
 
-The first two are by-design skips; the other five are access preconditions the
+The first two are by-design skips; the other six are access preconditions the
 run could not meet. Either way the endpoint is recorded and the run moves on to
 the next one. `UnprobedReason` has more members. `owner_identity_missing` only
 `resilience` reports: an auth run without a valid identity stops before any
@@ -719,7 +748,8 @@ none. A run cut short by cancellation or a dead target does not raise it
 ([ADR-102](adr/engine.md#adr-102), [ADR-213](../core/adr/core.md#adr-213)). For
 an `owner_only` endpoint the owner is always the first valid identity
 (`config.valid_identities[0]`); a `role_only` endpoint privileges every valid
-identity whose `role` is one of its `required_roles`, wherever it sits in the list.
+identity whose `role` is one of its `required_roles`, and that declares every one
+of its `required_attributes` when it requires some, wherever it sits in the list.
 
 An identity may declare the `tenant` (organization) it belongs to. When the owner
 declares one, an `owner_only` endpoint is crossed **between tenants**: a valid
@@ -729,13 +759,63 @@ intruder. An invalid identity and the anonymous request cross it whatever the
 tenants. The core refuses an identities file that declares a tenant on some
 identities sending valid credentials and not on others (`IDENTITIES_INVALID`): a
 caller of unknown tenant could share the owner's, and its success would prove
-nothing ([ADR-222](adr/runners.md#adr-222)). Without tenants, every other identity
-crosses. On an `authenticated` endpoint that acts on a resource the run creates,
-tenants add a probe: one tenant's identity creates the resource and an identity of
-another tenant, with the same role, asks for it; a success is an `access_control`
-finding under the rule `tenant_isolation`, unverified unless its controls refute it
+nothing ([ADR-222](adr/runners.md#adr-222)). An identity may declare
+`all_tenants = true` instead, a platform-wide account: it is never crossed against
+an owner of a tenant, and an owner acting in every tenant is crossed only by
+invalid credentials and the anonymous request. Without tenants, every other
+identity crosses. On an `authenticated` endpoint that acts on a resource the run
+creates, tenants add a probe: one tenant's identity creates the resource and an
+identity of another tenant, with the same role, asks for it; a success is an
+`access_control` finding under the rule `tenant_isolation`, `confirmed` only on a
+read its controls and its re-send stand
 ([Tenant isolation](tenant-isolation.md)). `role_only` and `resilience` do not
 read the tenant.
+
+### A role that also requires attributes { #required-attributes }
+
+An endpoint may need more than a role: an `admin` who is also `verified`, a
+`staff` member holding the `billing` claim. A contract's `role_only` policy says so
+in `required_attributes`, beside its roles:
+
+```json
+"access": {"policy": "role_only", "required_roles": ["staff"],
+           "required_attributes": {"names": ["is_verified"], "grounds": {"basis": "stated", "quote": "..."}}}
+```
+
+An identity declares what it holds in the identities file, under `attributes`
+([core REPL reference](../../user-guide/cli-reference.md#commands)). Every name, on
+either side, is read trimmed and lower-cased, without one leading `is_` or `has_`,
+so `is_verified`, `Is_Verified` and `verified` name one attribute.
+
+| Who | What the run does |
+| --- | --- |
+| A valid identity holding one of the roles and every attribute | **Entitled.** The first one creates what the endpoint acts on, and `resilience` sends its battery under the first one not retired. It is never crossed. |
+| A valid identity holding one of the roles without every attribute | Crossed. Its success is an `access_control` finding with `rule_id` `required_attribute`. |
+| Any other identity, and the anonymous request | Crossed, as without attributes. Its success is the `role_only` finding it always was. |
+
+A `required_attribute` finding names what was missing:
+
+| Field | Value |
+| --- | --- |
+| `observation.marker` | `role_only` |
+| `observation.expected` | `{policy, roles, role, attributes, missing_attributes}`: `role` only when the policy names one role, `attributes` every attribute required, `missing_attributes` those the caller lacks, each as the identities file reads it |
+| `grounds` | The grounds the producer gave the attributes, never those of the roles |
+
+> `alice` holds the role `staff` but got 200 from `POST /admin/flags` without the
+> attribute `verified`, which the endpoint also requires.
+
+**When no identity is entitled.** With no valid identity holding a role and every
+attribute, the endpoint is unprobed: `required_attribute_unheld` when one holds a
+role, `required_role_unheld` when none does. A required name that reads as nothing
+entitles no one.
+
+**Attributes a model only assumed are set aside.** When a model's contract requires
+attributes it could not ground in the operation's own words (their `grounds` are
+`assumed`, [Grounding a model's rules](../core/grounding.md#attributes)), and no
+valid identity holding a role declares every one, the run does not leave the
+endpoint unprobed: it crosses it by its roles alone, exactly as a policy without
+attributes, and logs an engine warning naming the endpoint and the attributes. The
+report does not carry that warning. An assumption is never a reason to verify less.
 
 An identity declared with `credential = "invalid"` (see
 [the core REPL reference](../../user-guide/cli-reference.md#commands)) carries a token
@@ -752,10 +832,15 @@ The package `runtime/runners/auth/` is split by the question each module answers
 |---|---|
 | `runner.py` | `AuthRunner`: crosses the declared identities against each endpoint's declared access policy |
 | `crossing.py` | `EndpointCrosser`: crosses one endpoint — plans it, binds its owner resources, sends its crossings and judges them |
+| `judged.py` | judges one crossing's answer, and whether a re-send breaches again |
 | `plan.py` | the vocabulary of one endpoint's access plan, and the request builders that produce it; no Hypothesis |
-| `planners.py` | one planner per access policy: which bundles it needs, who creates them, and which identities it crosses; the tenant probe's planner, tried first where it applies |
+| `planners.py` | which planner an endpoint is tried with: the tenant probe's first where it applies, and why one was skipped |
+| `policy_planners.py` | one planner per access policy: which bundles it needs, who creates them, and which identities it crosses |
+| `crossed_callers.py` | who a planner crosses: the identities it does not entitle, across tenants when declared, and anonymous |
 | `tenancy.py` | whether an `authenticated` endpoint is probed from another tenant, who creates its resource and who asks for it |
-| `tenant_controls.py` | how a caller of another tenant reaching a resource is ruled by its controls, and settled |
+| `tenant_ruler.py` | sends the controls and re-sends that rule each caller of another tenant reaching a resource |
+| `tenant_rulings.py` | how one such caller is ruled by its controls and its re-send |
+| `tenant_settlement.py` | how their finding groups settle by ruling |
 | `registries.py` | one resource registry per identity resources are created under: a resource belongs to whoever created it |
 | `preconditions.py` | the precondition checked before anything is sent |
 
@@ -789,13 +874,14 @@ sequenceDiagram
             AR->>Pl: write the value into the consuming zone/field
             AR->>Orch: re-send under every other identity (of another tenant, when declared), and anonymously
         else role_only
-            AR->>Orch: provision what it acts on (first holder of one of the roles)
-            AR->>Orch: send under every identity holding none of the roles, and anonymously
+            AR->>Orch: provision what it acts on (first identity it entitles)
+            AR->>Orch: send under every identity it does not entitle, and anonymously
         else authenticated
             AR->>Orch: one anonymous probe (config headers stripped), and one under each invalid credential
             opt tenants declared, resource the run creates
                 AR->>Orch: provision it (creator), then send under each caller of another tenant
                 AR->>Orch: control a read caller's success at the drawn id
+                AR->>Orch: re-send a read refused there whose answer named the resource
             end
         end
         AR->>Or: check each crossing (access_expectation)
@@ -816,12 +902,13 @@ runner does with the request depends on the policy:
 |---|---|
 | `authenticated` | one anonymous probe, with the config credential headers stripped so it is truly anonymous, plus one probe under **each** invalid identity's credential; the anonymous probe is skipped when one of those identities already sends no credential at all. With tenants declared, and a resource in the path the run can create, those probes go out for that resource, followed by each identity of another tenant sharing the creator's role (only the first on a write) ([Tenant isolation](tenant-isolation.md)) |
 | `owner_only` | provision the owner's resource under the **first** valid identity, capture the bundle value from the response, write it into the endpoint's consuming zone/field, then re-send under every **other** identity and once anonymously, unless one of them already sends no credential at all. When the owner declares a `tenant`, a valid identity crosses only if it declares another tenant. Invalid identities cross as ordinary non-privileged callers |
-| `role_only` | provision each resource the endpoint consumes that the run can produce under the **first** valid identity holding any of the `required_roles`, and write it into the request (a resource nothing produces keeps the simplest value its contract gives); then send under every valid identity whose `role` is **none** of them (an identity with no role included) and once anonymously. Holders of any of the roles are never sent; when every identity holds one, only the anonymous request goes out. Invalid identities cross as ordinary role-less callers |
+| `role_only` | provision each resource the endpoint consumes that the run can produce under the **first** valid identity the policy entitles (holding any of the `required_roles`, and every required attribute), and write it into the request (a resource nothing produces keeps the simplest value its contract gives); then send under every valid identity it does not entitle (an identity with no role, and a holder of a role lacking an attribute, included) and once anonymously. Entitled identities are never sent; when every identity is entitled, only the anonymous request goes out. Invalid identities cross as ordinary role-less callers |
 
 A crossing is a finding when the `access_control` oracle sees a success for a
 caller the policy excludes: another identity or an anonymous request on an
-`owner_only` resource, an identity holding none of the required roles or an
-anonymous request on a `role_only` endpoint, or — on an `authenticated` endpoint —
+`owner_only` resource, an identity holding none of the required roles, a holder of
+one lacking a required attribute, or an anonymous request on a `role_only`
+endpoint, or — on an `authenticated` endpoint —
 an anonymous request, a request under an invalid credential, **or** an identity of
 another tenant on a resource the run created in a tenant. A 2xx under an
 invalid identity is reported under the same `authenticated` rule, naming that
@@ -860,7 +947,7 @@ a dead target or a cancellation stops provisioning too.
 Findings are **materialized without shrinking**: a cross-identity read is already
 its own minimal reproducer. An `access_control` finding is confirmed, since its
 control is the crossing itself, except one under `tenant_isolation`, which its own
-controls leave `unverified` or `refuted` ([Tenant isolation](tenant-isolation.md#controls)),
+controls and re-send confirm, leave `unverified` or refute ([Tenant isolation](tenant-isolation.md#controls)),
 and so is a crash (`not_a_server_error`,
 `resilience_degradation`), its observation being its evidence. A crossing runs the
 whole oracle chain, so its response can also break an invariant judged against the

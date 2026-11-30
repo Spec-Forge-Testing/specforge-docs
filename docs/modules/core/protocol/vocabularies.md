@@ -80,7 +80,7 @@ set when that endpoint's pass was cut short whether or not the run was.
 | `flaky_generation` | A stateful run's passes kept ending because the target answered differently from an earlier test case, so it stopped before a clean pass. No endpoint caused it: `run.truncation.endpoint_id` is `null`, and the `truncated` event carries no `endpoint`. |
 | `cancelled` | The client asked the run to stop. |
 | `credentials_lost` | Every identity the run sends under lost its credential mid-run, so it stopped exploring rather than send anonymously. It still confirms what it found anonymously or under an identity it did not watch; what a retired identity found stays `unverified`. The endpoint named is the one the run was sending to when the last identity was retired; when the re-check of the identities before the endpoints that end the session finds the last one lost, the run explores none of those and names the last endpoint it sent to before that re-check, in every mode. Each [`credential_lost`](events.md#the-event-catalog) event names, in `after`, the operation suspected of ending its identity's session. The API may be perfectly healthy ([Identities and sessions](../../specforge-engine/sessions.md#watch)). |
-| `endpoint_unresponsive` | A `stateless` run's endpoint left its minimal valid request unanswered within the request timeout, sent twice, the second time after waiting one request timeout, while the API kept answering its liveness probe. The endpoint is reported as one `unresponsive_endpoint` finding and its exploration stops; the run goes on to the other endpoints and ends `truncated`, naming that endpoint. In a `performance` run the same hang is still `infrastructure_abort` ([Endpoints that never answer](../../specforge-engine/unresponsive-endpoints.md)). |
+| `endpoint_unresponsive` | A `stateless` run's endpoint left its minimal valid request unanswered within the request timeout, sent three times, each after a longer wait, while the API kept answering its liveness probe. The endpoint is reported as one `unresponsive_endpoint` finding and its exploration stops; the run goes on to the other endpoints and ends `truncated`, naming that endpoint. In a `performance` run the same hang is still `infrastructure_abort` ([Endpoints that never answer](../../specforge-engine/unresponsive-endpoints.md)). |
 
 Every reason but `flaky_generation` names the endpoint the run was exploring in
 `run.truncation.endpoint_id`. `detail` beside it is free text for a person, or `null`. For `engine_failure` it
@@ -189,6 +189,7 @@ still ran. `vocabulary.producer_note_kinds` carries each with its label.
 | `declared_login_unseeded` | An identity's declared login was not sent as an example of the login operation itself, the seed case `declared_login.<label>` every other declared login adds to that operation, its secret fields as references resolved only on the wire ([Secrets a run knows](../../specforge-engine/run-secrets.md#references)). `subject` is `seed case declared_login.<label>`; `detail` says why: the login declares no field the engine takes for a secret (its values would go out in the clear), no operation of the contract is the login's method on its path, or that operation cannot be projected from its schema. A run without a producer notes it too; `method` and `path` are the operation's, or the login's own when the contract has none. |
 | `unresolved_rule` | A seed case named, in its `rule`, a business rule no rule of the adopted contract answers to exactly once: none has that id (the model wrote none, or the rule was left out on adoption), or several do. The case is kept, naming no rule; `subject` is `seed case <id>`, `detail` says which ([Grounding a model's rules](../grounding.md#seed-cases)). |
 | `contradicted_by_its_rule` | A seed case was left out because the input rule it names decides its values against what it expects: a case expecting acceptance whose values break the rule, or one expecting rejection whose values keep it. A rule that cannot decide on the case's values alone, or a response rule, never contradicts a case; `subject` is `seed case <id>`. |
+| `union_refinement_dropped` | What the model gave a field the spec declares as a union of scalar types was dropped, and the spec's union stands unrefined: the type it gave names no single branch of the union (or it gave keywords and no type), or the engine cannot read the union with its keywords on the branch of that type. Only a model's contract is noted; `subject` is where the field is in the contract (`/parameters/query/<name>`, `/body/properties/<name>`), `detail` says which ([Fields of several types](../../specforge-engine/scalar-unions.md)). |
 
 ## `endpoints[].unprobed_reason` { #unprobed-reason }
 
@@ -196,7 +197,7 @@ Why the `auth` mode crossed nothing at a targeted endpoint, the `resilience`
 mode sent it nothing, or a `stateful` run's exploration never sent it: by design,
 for an access precondition the run could not meet, or because the exploration
 never reached it. `resilience` reports `required_role_unheld`,
-`owner_identity_missing`, `link_target_reserved` and the three `owner_*` reasons;
+`required_attribute_unheld`, `owner_identity_missing`, `link_target_reserved` and the three `owner_*` reasons;
 `auth` reports every access value but `owner_identity_missing`; `stateful` reports
 `rule_never_drawn` and the `link_*` reasons, the one most of its draws met, and
 none when the run was cut short (`run.truncation` explains it then). In `get_run`
@@ -210,6 +211,7 @@ and the report document's `endpoints`; `null` when the endpoint was probed.
 | `owner_chain_cyclic` | The owner's resource depends on itself through its producers, in every candidate. |
 | `owner_resource_unprovisioned` | Every attempt to create the owner's resource failed, or its producer has no payload; the attempts are in the trace. |
 | `required_role_unheld` | No declared identity holds any of the required roles. |
+| `required_attribute_unheld` | A valid identity holds one of the required roles, but none holding one declares every attribute the policy also requires, and those attributes are ones the contract states. Declare them under `attributes` on an identity holding the role ([Execution modes](../../specforge-engine/execution-modes.md#required-attributes)). |
 | `owner_identity_missing` | No valid identity is declared to own the resource, so `resilience` sends the `owner_only` endpoint nothing. |
 | `link_target_reserved` | A state link of the endpoint, or of every producer of the owner's resource, writes a bound value into a header the credentials or the transport own, so nothing is sent: `auth` crosses nothing there, and `stateful` cannot send the producer chain of an endpoint consuming it. |
 | `link_value_never_produced` | The `stateful` exploration drew the endpoint and, with no value in its sequence, sent its producers before it, but they never returned a value it could use. The producers' requests are in the trace. |
@@ -219,7 +221,7 @@ and the report document's `endpoints`; `null` when the endpoint was probed.
 | `link_producer_cut_off` | The `stateful` run cut the endpoint's producer off, by its breaker or by stopping, before it returned a value. |
 | `link_value_other_identity` | The `stateful` exploration drew the endpoint, a read, and its producers returned nothing it could use, while sequences of another identity had produced such a value in earlier passes; a sequence takes only what its own identity produced. |
 
-The six from `owner_producer_missing` to `link_target_reserved` are access
+The seven from `owner_producer_missing` to `link_target_reserved` are access
 preconditions the run could not meet; each one makes the run's signal `degraded`
 with [`access_preconditions_unmet`](#signal-causes). The `stateful` reasons make
 it `degraded` with [`stateful_endpoints_unsent`](#signal-causes). An endpoint that
@@ -234,6 +236,23 @@ consumes values also says where its draws found them, in `consumer_values`
 | `link_producer_cut_off` | The producer's own row: its breaker opened, or the run stopped first. |
 | `link_value_other_identity` | The identities: the value was only ever produced under another one. |
 | `rule_never_drawn` | Give the exploration more room, a larger `max_examples` or `step_count` ([stateful options](../../specforge-engine/execution-modes.md#options-per-mode)), and check the endpoint's parameters: a rule whose arguments can never be drawn is never sent however long the exploration runs. |
+
+## `endpoints[].tenant_probe_skipped` { #tenant-probe-skipped }
+
+Why `auth` crossed an `authenticated` endpoint whose path names a resource the run
+creates without probing it from another tenant, in a run where a valid identity
+declares a `tenant`. The endpoint was still crossed by its policy's callers, so
+its `unprobed_reason` stays `null` and it counts as probed everywhere else. In
+`get_run` and the report document's `endpoints`; `null` when the probe was sent,
+on an endpoint that does not qualify, in a run whose identities declare no `tenant`
+(or only `all_tenants`), in every other mode, and on one stored before it was kept.
+`vocabulary.tenant_probe_skips` carries each with its label
+([Tenant isolation](../../specforge-engine/tenant-isolation.md#skipped)).
+
+| Value | Label | Meaning |
+| --- | --- | --- |
+| `no_tenant_pair` | No identity of another tenant | No valid identity of another tenant shares a `role` with one that could create the resource, an identity acting in every tenant counting as of none. Declare one in the identities file. |
+| `resource_unprovisioned` | Resource not created | Such a pair exists, but the resource could not be created (its producer failed or was refused), so nothing was sent for it from another tenant; the attempts are in the trace. |
 
 ## `run.signal_causes` { #signal-causes }
 
@@ -582,9 +601,35 @@ label, in this order.
 | --- | --- | --- |
 | `confirmed` | Confirmed | It reproduced and its control vouched for it: a defect, in the report's `defects`. |
 | `llm_suspicion` | LLM suspicion | It reproduced like a confirmed one, but against a rule only the model assumed (its `grounds.basis` is `assumed`): in `llm_suspicions`, never counted as a defect nor in the signal ([LLM suspicions](run-detail.md#llm-suspicions)). |
-| `flaky` | Flaky | Shrinking could not reproduce it a second time. |
-| `unverified` | Unverified | It was never retried, or its control could not judge it; in `auth`, a caller of another tenant its controls did not refute ([Tenant isolation](../../specforge-engine/tenant-isolation.md#controls)). |
+| `flaky` | Flaky | Shrinking could not reproduce it a second time; the report document's `resend` shows what that re-send got back ([Run detail](run-detail.md#resend)). |
+| `unverified` | Unverified | It was never retried ([`untried`](#untried-reason) says why), its control could not judge it, or its re-send was refused a permission its own request had; in `auth`, a caller of another tenant its controls neither refuted nor confirmed ([Tenant isolation](../../specforge-engine/tenant-isolation.md#controls)). |
 | `refuted` | Refuted | Its control request showed the same signal, so the input was not the cause. |
+
+### `unconfirmed_findings[].untried` { #untried-reason }
+
+Why an `unverified` entry of the report document's `unconfirmed_findings` was not
+retried, when nothing else it carries says so: set only on an entry with neither
+`control` nor `resend`, `null` on every other entry and on one stored before it was
+kept. Its `summary` ends with the phrase beside the value; one stored before it was
+kept says only that it was not retried. `get_run` and `get_finding` do not carry
+the field: their `summary` says it. `vocabulary.untried_reasons` carries each with
+its label.
+
+| Value | Label | Meaning, and the phrase the summary ends with |
+| --- | --- | --- |
+| `attempts_spent` | Group tries spent | Other members of its group were retried and none reproduced it; the group used its tries before reaching it. *"not retried, since its group had already used its tries"* |
+| `run_stopped` | Run stopped | The run was cancelled, or its target went down, before it was retried. *"the run stopped before retrying it"* |
+| `engine_failed` | Engine failure | The engine failed at its endpoint before it was retried. *"the engine failed at its endpoint before retrying it"* |
+| `identity_retired` | Session lost | The identity it was found under lost its session first. *"its identity lost its session before it could be retried"* |
+| `no_control` | No control possible | No control request could be sent to judge it: in `auth`, a caller of another tenant reaching a resource the run could not control, or a write. *"no control request could be sent to judge it"*, or *"a write takes no control"* |
+| `sequence_unbacked` | Sequence not re-sendable | In `stateful`, no step re-sent before one of its steps gave back a value that step needs. *"its sequence could not be re-sent, since no earlier step gave back a value it needs"* |
+| `observed_only` | Observed only | Its mode reports it as observed and never retries it: in `auth`, a finding other than an access breach or a crash. *"this mode reports it without retrying it"* |
+| `target_down_again` | Target down again | In `stateless` and `performance`, it was re-sent once the target the run went down on answered again, and the target was down right after. *"the target went down again on its re-send"* ([Findings](../../specforge-engine/findings.md#target-down)) |
+
+A `stateful` finding whose re-send the run held back (it was cancelled, the
+endpoint's breaker opened or the identity was retired) has `untried` `null`, and
+its `summary` says only that it was not retried.
+
 ## `category` { #category }
 
 The kind of defect a finding reports. In each entry of the report document's

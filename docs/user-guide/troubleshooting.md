@@ -140,17 +140,20 @@ message shows the roles the file did declare.
 ## The identities file is refused: a tenant on only some identities
 
 **Symptom.** A run stops before sending anything with `IDENTITIES_INVALID` (in the core REPL,
-an *Invalid Identities File* panel), whose reason reads *"Declare a tenant on every identity with valid
-credentials in &lt;file&gt;, or on none; missing on: &lt;labels&gt;"*.
+an *Invalid Identities File* panel), whose reason reads *"Declare a tenant, or all_tenants = true,
+on every identity with valid credentials in &lt;file&gt;, or neither on any; missing on:
+&lt;labels&gt;"*.
 
-**Cause.** Some identities declare a `tenant` and others that send valid credentials do not.
-With tenants, `--mode auth` crosses an owner's resource only between tenants; an identity whose
-tenant is unknown could belong to the owner's organization, so a success under it would prove
-nothing.
+**Cause.** Some identities declare a `tenant` (or `all_tenants`) and others that send valid
+credentials declare neither. With tenants, `--mode auth` crosses an owner's resource only between
+tenants; an identity whose tenant is unknown could belong to the owner's organization, so a
+success under it would prove nothing.
 
 **Fix.** Add a `tenant` to every identity the message lists, above `[identities.headers]`, or
-remove `tenant` from every identity. An anonymous entry (no headers) and one declared
-`credential = "invalid"` need none.
+`all_tenants = true` to one that legitimately acts in every tenant (a platform operator), or
+remove `tenant` and `all_tenants` from every identity. An anonymous entry (no headers) and one
+declared `credential = "invalid"` need neither. An identity may not declare both `tenant` and
+`all_tenants`.
 
 ## A run is refused: the target rejected an identity { #identity-rejected }
 
@@ -225,12 +228,12 @@ allowed to call them.
 
 **Symptom.** A `stateless` run reports an *Endpoint unresponsive* finding
 (`unresponsive_endpoint`, high severity): *"GET /reports did not answer the simplest request
-its contract allows within 10000 ms, sent twice while the API kept answering."* The run ends
+its contract allows within 10000 ms, sent three times while the API kept answering."* The run ends
 `truncated` with the reason `endpoint_unresponsive`, and the other endpoints were explored.
 
 **Cause.** That endpoint timed out on a streak of requests, then on its simplest valid request,
-and again on that request after the run waited one request timeout for the API to finish what
-it had been sent, while the API kept answering its liveness probe
+and twice more on that request, after the run waited one and then two request timeouts for the
+API to finish what it had been sent, while the API kept answering its liveness probe
 ([Endpoints that never answer](../modules/specforge-engine/unresponsive-endpoints.md)). Usual
 causes: a lock or a transaction never released, a call to a dependency that never returns, a
 query that scans a whole table.

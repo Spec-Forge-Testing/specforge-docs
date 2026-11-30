@@ -132,6 +132,16 @@ and the verdict reads its answer instead. When that request moves nothing, the
 
 A rejection that names only other fields than the finding's rule never confirms it.
 
+### Another caller { #peer }
+
+A control sent under another caller than the finding's, a `peer` or the
+`occupancy` control's own `peer`, asks the valid identities not retired, other
+than the finding's caller, one after the other in their configured order, up to
+`PEER_TRIES` (3). It goes on to the next while each is refused access otherwise
+than the finding was: an identity without the right to the resource says nothing
+about the value. The first answer that is not such a refusal judges the control;
+when all three are refused, the last refusal stands as the other caller's answer.
+
 ### Rotating a named value alone { #named-value }
 
 When a rejection names fields, each of those values can be tested on its own. The
@@ -213,7 +223,7 @@ with every field below since report `schema_version` 1.24.
 | `source` | `sent`; `reproduction`, when no control could be built and the answer is the reproduced rejection; `earlier`, when nothing was sent because the same request from the same caller was accepted earlier in the run; `not_tried`, on an `unverified` finding standing for the members of a group never retried because the group's representatives had already used its tries and were refuted: nothing was sent for it, and the evidence is what the first representative's control got |
 | `latency_samples_ms` | The latency of each time a `latency_sla` finding's request was sent alone after the load, in order, `latency_ms` being their median ([ADR-210](adr/findings.md#adr-210)); `[]` on any other control |
 | `attribution` | The request sent after a rejected control: for an inferred rule, the field at a valid value; for a whole-request rejection, the rotated form of an accepted request |
-| `peer` | The same control under another identity, once the finding's caller had it accepted twice |
+| `peer` | The same control under another identity, once the finding's caller had it accepted twice; the identity whose answer judged it, of up to three asked in turn ([above](#peer)) |
 | `occupancy` | The attribution's value sent again; its own `peer` is the same request under another identity |
 | `known_answer` | Another valid value, sent under the finding's caller |
 | `identity_label` | The caller of a `peer`, `occupancy` or `known_answer` control |
@@ -229,6 +239,7 @@ with every field below since report `schema_version` 1.24.
 | --- | --- |
 | Which control judges an invariant | `CONTROL_CHECKS` in `control_checks.py` |
 | How many rotations or siblings are tried | `CONTROL_ROTATIONS`, `SIBLING_TRIES` in `runtime/fuzzers/stateless/constants.py` |
+| How many other callers a control asks | `PEER_TRIES` in the same file; `peer_identities` in `materialize.py` |
 | Which sibling answer sends the simplest request | `MISSING_RESOURCE_STATUS` in the same file; `simplest_sibling` in `sibling_payloads.py` |
 | Which formats never rotate | `_KEPT_FORMATS` in `rotated_strings.py` |
 | How much of a run is remembered | `ACCEPTED_ENTRIES_PER_ENDPOINT` in `runtime/http/constants.py` |

@@ -5,9 +5,9 @@ A run sends its requests as the identities you declare in an identities file
 what Spec Forge does with their credentials: how an identity can log itself in,
 how the run checks and watches each credential, what it does with the operations
 that end a session, and what you see in the report. The rest of the identities
-file (`role`, `tenant`, `credential = "invalid"`) is in the
-[core REPL reference](cli-reference.md#commands); what `tenant` lets an `auth` run
-probe is on [Tenant isolation](../modules/specforge-engine/tenant-isolation.md).
+file (`role`, `attributes`, `tenant`, `all_tenants`, `credential = "invalid"`) is
+in the [core REPL reference](cli-reference.md#commands); what `tenant` lets an
+`auth` run probe is on [Tenant isolation](../modules/specforge-engine/tenant-isolation.md).
 
 ## Let an identity log in { #login }
 
@@ -48,7 +48,8 @@ body = { grant_type = "password", username = "bob", password = "bob-password" }
 token_at = "access_token"
 ```
 
-Keep `role` and `tenant` above `[identities.login]`, as above `[identities.headers]`.
+Keep `role`, `attributes`, `tenant` and `all_tenants` above `[identities.login]`, as
+above `[identities.headers]`.
 An identity that logs in may still declare other headers, but not the one its
 login fills. Only an identity with valid credentials may log in.
 

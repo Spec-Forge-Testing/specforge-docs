@@ -28,8 +28,9 @@ the contract.
 | --- | --- |
 | `no_quote` | Came without a quote, or without any grounds. |
 | `quote_not_found` | Quotes text that is not in the code or the operation the model was shown. |
-| `quote_unrelated` | A schema keyword whose quote names neither its field nor its value. |
+| `quote_unrelated` | A schema keyword whose quote names neither its field nor its value, or the attributes of an access policy whose quote leaves one unnamed ([below](#attributes)). |
 | `pattern_on_transformed` | An input rule's pattern that the quoted code matches against the field transformed, never as it is sent ([below](#pattern-on-transformed)). |
+| `attribute_not_stated` | The attributes a `role_only` policy requires, quoted from the code and not from the operation's description or summary ([below](#attributes)). |
 | `contradicted_by_seed` | An input rule a seed case of the same contract, expecting acceptance, breaks; the case is taken as assumed with it. |
 | `contradicted_by_bounds` | A seed case expecting rejection whose every value keeps the bounds its own contract declares. |
 
@@ -104,6 +105,40 @@ code shows the transformation. Code nested too deep or too complex for the parse
 (it raises `RecursionError` or `MemoryError`) moves no rule of the contract. Any
 other error is not taken for unreadable code and is raised.
 
+## Attributes an access policy requires { #attributes }
+
+A `role_only` policy may require attributes besides a role: an `admin` who is also
+`verified` ([Execution modes](../specforge-engine/execution-modes.md#required-attributes)).
+A caller holding the role without the attribute is crossed, and its success is a
+defect. That defect is only as good as the attribute, so the core grounds the
+attributes apart from the roles, in `required_attributes.grounds`, and a
+`required_attribute` finding rests on those grounds alone.
+
+**An attribute founds a defect only from what the operation publishes.** Code that
+reads `user.is_verified` near a handler may not gate the endpoint on it the way the
+contract reads it: the check may sit in another branch, log, or guard a different
+action. What the operation's own description or summary says, the API promises
+([ADR-250](adr/inference.md#adr-250)).
+
+| The model's quote for the attributes | `basis` | `downgraded` |
+| --- | --- | --- |
+| Found in the operation's description or summary, on whole words, and naming each attribute | `stated` | `null` |
+| Found only in the code shown | `assumed` | `attribute_not_stated`, its `origin` kept |
+| Found, but leaving an attribute unnamed | `assumed` | `quote_unrelated` |
+| Not found, or no quote | `assumed` | `quote_not_found`, `no_quote` |
+
+A quote **names** an attribute when it holds every word of it, in any order, or an
+identifier that spells it whole, the name read as an identity declares it (trimmed,
+lower-cased, one leading `is_` or `has_` dropped): *"Only verified staff may set
+flags"* names `is_verified`. Each downgrade is noted `unverified_quote`. An
+author's attributes, in a fixture contract, rest on the author's word.
+
+**An assumption is never a reason to verify less.** When the attributes are
+`assumed` and no identity holding one of the roles declares every one, the run sets
+them aside and crosses the endpoint by its roles alone, with an engine warning that
+the report does not carry. Attributes the operation states, which no identity
+holds, leave the endpoint unprobed with `required_attribute_unheld`.
+
 ## Seed cases and the rule they name { #seed-cases }
 
 A seed case may name, in `rule`, the `id` of the business rule it puts to the
@@ -135,6 +170,7 @@ its `contract_usage` item says `unjudged_because`
 | To change | Where |
 | --- | --- |
 | How a model's rule is grounded, and the reasons it is downgraded | `services/fuzz/grounding/policy.py`, `services/fuzz/grounding/table.py` |
+| Where a quote for attributes is looked for, and when it names them | `locate_quote_in_prose`, `services/fuzz/grounding/quotes.py`; `names_every_attribute`, `services/fuzz/grounding/relevance.py` |
 | Which rules a transformed field takes as assumed | `services/fuzz/grounding/transformed.py` |
 | Which calls are regex matches, and which patterns a quote shows | `services/fuzz/grounding/pattern_matches.py` |
 | How the request's field is followed through the code | `services/fuzz/grounding/field_reads.py`, `services/fuzz/grounding/python_blocks.py` |

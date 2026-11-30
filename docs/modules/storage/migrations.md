@@ -42,6 +42,11 @@ file outside the naming.
 | 26 | `0026_producer_note_declared_login_unseeded.sql` | `run_producer_notes` rebuilt so its `kind` CHECK admits `declared_login_unseeded`. |
 | 27 | `0027_replay_inconclusive_reason.sql` | `replay_defect_verdicts.inconclusive_reason`. |
 | 28 | `0028_producer_note_seed_case_rule.sql` | `run_producer_notes` rebuilt so its `kind` CHECK admits `unresolved_rule` and `contradicted_by_its_rule`. |
+| 29 | `0029_finding_resend.sql` | `findings.resend`. |
+| 30 | `0030_producer_note_union_refinement.sql` | `run_producer_notes` rebuilt so its `kind` CHECK admits `union_refinement_dropped`. |
+| 31 | `0031_finding_untried_reason.sql` | `findings.untried`, with a CHECK in its reasons. |
+| 32 | `0032_finding_untried_target_down_again.sql` | `findings.untried` added back, its values carried over, so its CHECK admits `target_down_again`. |
+| 33 | `0033_endpoint_tenant_probe_skipped.sql` | `run_endpoint_stats.tenant_probe_skipped`, with a CHECK in its two values. |
 
 The tables and their columns, as the latest version leaves them, are on
 [Data model](data-model.md) and [Finding follow-up records](finding-records.md).

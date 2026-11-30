@@ -1,22 +1,24 @@
 # Secrets in responses
 
 A successful response must not hand a secret to its caller. The invariant
-`sensitive_data_exposure` (category `security`, severity `high`) judges the keys
-of every `2xx` JSON body by **two rules**, each an oracle of its own in
-`runtime/oracles/security/sensitive_data.py`:
+`sensitive_data_exposure` (category `security`, severity `high`) judges every
+`2xx` by **four rules**, each an oracle of its own in `runtime/oracles/security/`:
 
 | Rule | Oracle | Finds | Rule id |
 | --- | --- | --- | --- |
 | An undeclared secret | `SensitiveDataOracle` | a secret-looking key the object holding it does not declare | `response.<key>` |
 | A stored secret | `StoredSecretOracle` | derived or private material the server keeps for itself, **declared or not** | `stored_secret.response.<key>` |
+| A password field | `PasswordFormatOracle` | a field a schema of the endpoint declares `format: password`, returned holding a secret | `format_password.response.<key>` |
+| Another identity's credential | `ForeignCredentialOracle` | a credential of another identity of the run, returned to its caller | `foreign_credential` |
 
-Both read a key by its **name**, at any depth of the body, the elements of an
-array included. Neither ever logs, stores or reports a value: the finding's
-`observed` lists the RFC 6901 pointer of every matching key, in order of
-appearance, its `location` is the whole body, and its rule names the first key.
-Findings group by rule id, so one response can give a finding of each rule, and
-one endpoint gives one finding per key. The decision behind the second rule is
-[ADR-232](adr/findings.md#adr-232).
+The first three read a key by its **name** or its declared format, at any depth of
+the body, the elements of an array included. None ever logs, stores or reports a
+value: the finding's `observed` lists the RFC 6901 pointer of every matching key,
+in order of appearance, its `location` is the whole body, and its rule names the
+first key. Findings group by rule id, so one response can give a finding of each
+rule, and one endpoint gives one finding per key. The decision behind the second
+rule is [ADR-232](adr/findings.md#adr-232). `vocabulary.invariants` says all four
+in the invariant's `summary`.
 
 ## An undeclared secret { #undeclared }
 
@@ -70,6 +72,50 @@ Against a schema that declares all three keys, this body gives the finding
 `observed` `["/password_hash"]`. Its summary reads that the endpoint returned *a
 stored secret field*.
 
+## A password field { #password-format }
+
+A schema that declares a field `format: password` says the value is a password. A
+`2xx` that hands it back is a finding, whatever the field is called
+(`pin`, `passphrase`, `secret_answer`).
+
+**Which fields.** Every field a schema of the endpoint declares `format: password`,
+at any depth, a union branch of that format included: in a response schema, and in
+the request's schema too, so a sign-up that takes `{"pin": ...}` and returns it is
+caught even when its response schema forgets the format.
+
+**When it judges.** Any `2xx` of an endpoint that declares a response contract,
+under a caller the endpoint admits. It counts a value as a stored secret's rule
+does: a non-empty text not made only of mask characters.
+
+**One finding per field.** A field one of the name rules above already flags is
+left to that rule, so the same key is never reported twice. The rule is
+`format_password.response.<key>`, its `observed` the pointers of every such field.
+
+The same fields are **redacted** (`***`) wherever a field the contract declares
+sensitive is: in a finding's reproducer and evidence, in an unconfirmed finding's
+`observed_payload`, and in a replay's `exchange`
+([Findings](findings.md#redaction)).
+
+## Another identity's credential { #foreign-credential }
+
+The run knows the credential of every identity it sends as: the headers declared
+in the identities file, and the tokens each login issued. It already withholds
+them from what it reads ([Secrets a run knows](run-secrets.md)). A `2xx` of an
+endpoint that declares a response contract that returns its caller the credential of **another** valid identity, one the caller
+neither holds nor sent, is a finding: `GET /users/2` under `staff` answering with
+the session token of `owner`.
+
+| Field | Value |
+| --- | --- |
+| `rule_id` | `foreign_credential` |
+| `observation.observed` | The labels of the identities whose credential the answer shows, sorted |
+| `observation.location` | `{scope: caller, path}`, the caller's label |
+
+The credential itself is never shown: it stays withheld (`***`) in the evidence,
+as before. An anonymous request is never judged by this rule, and neither is an
+answer that only echoes what its own request sent: a caller that sent another
+identity's secret, or a reference to it, is not given it.
+
 ## Where to change what { #where-to-change }
 
 | To change | Where |
@@ -77,5 +123,7 @@ stored secret field*.
 | The names of a stored secret | `is_stored_secret_name` and the word tables above it, `shared/sensitive_names.py` |
 | The names of a secret-looking key | `is_sensitive_field_name`, same file |
 | What counts as a masked value | `_MASK_CHARACTERS`, `runtime/oracles/security/sensitive_data.py` |
-| When each rule judges | `_judges_undeclared`, `_judges_stored`, same file; their registration in `runtime/oracles/builtin.py` |
+| When each rule judges | `_judges_undeclared`, `_judges_stored`, `_returned_passwords`, same file; their registration in `runtime/oracles/builtin.py` |
+| Which fields a schema declares a password | `models/runtime/password_fields.py` |
+| Whose credential an answer shows | `ForeignCredentialOwners`, `runtime/sessions/foreign_owners.py`; the oracle in `runtime/oracles/security/foreign_credential.py` |
 | The summary sentence | `core/.../services/finding_summary/sentences/security.py` |

@@ -30,12 +30,23 @@ The **creator** is the first valid identity, in declaration order, for which
 another tenant declares a valid identity of its role. The **callers** are those
 identities of another tenant. An identity without a tenant, or with an invalid
 credential, is never taken for another tenant, and two identities of the same
-tenant are never crossed against each other.
+tenant are never crossed against each other. An identity declaring
+[`all_tenants`](#all-tenants) neither creates the resource nor is sent for it.
 
-When the resource cannot be created, every attempt failing as an owner's resource
-fails ([Execution modes](execution-modes.md#auth)), the endpoint is crossed as the
-`authenticated` policy alone crosses it, and no `unprobed_reason` is set. The
-attempts to create it are in the trace.
+### When the probe is skipped { #skipped }
+
+An endpoint that qualifies but goes without the probe is still crossed as the
+`authenticated` policy alone crosses it, so its `unprobed_reason` stays `null`.
+Its [`tenant_probe_skipped`](../core/protocol/vocabularies.md#tenant-probe-skipped)
+says why:
+
+| Value | Why |
+| --- | --- |
+| `no_tenant_pair` | No valid identity of another tenant shares a `role` with one that could create the resource. Declare one. |
+| `resource_unprovisioned` | The pair exists, but every attempt to create the resource failed, as an owner's resource fails ([Execution modes](execution-modes.md#auth)). The attempts are in the trace. |
+
+The field is `null` when the probe was sent, on an endpoint that does not qualify,
+and in a run whose identities declare no `tenant`.
 
 !!! note "Why the roles must match"
     An administrator of one tenant may legitimately read across tenants, and a
@@ -55,7 +66,9 @@ sequenceDiagram
     Run->>API: the endpoint on that id: each caller of tenant B (one on a write)
     API-->>Run: 2xx to a caller of tenant B
     Run->>API: control: same caller, the id the endpoint draws (reads only)
-    API-->>Run: the control's answer settles the finding
+    API-->>Run: 403, 404 or 410
+    Run->>API: re-send: the same read, same caller, same id
+    API-->>Run: the same 2xx naming the resource: confirmed
 ```
 
 On a **safe read** (`GET`, `HEAD`, `OPTIONS`) every caller of another tenant is
@@ -88,30 +101,58 @@ gave nothing of the resource away.
 
 ## How it is settled { #controls }
 
-A success of another tenant's caller is reported **unverified** by default: a
-"to review" finding, counted in `findings_unverified`, never `confirmed` and never
-an LLM suspicion. Its controls can only refute it or leave it standing
-([ADR-240](adr/runners.md#adr-240)).
+A **read** from another tenant is `confirmed`, a defect, on three conditions:
 
-| What the controls showed | State | `control` |
-| --- | --- | --- |
-| The anonymous request or an invalid credential also got a `2xx` on the same resource | `refuted`: the endpoint is open to anyone, which the policy's own finding reports | That success |
-| A read, sent again under the same caller with the resource's path field at the value the endpoint draws: the same `2xx` with the same body | `refuted`: the endpoint answers the same whatever the id | The control |
-| That control is refused: any answer but a `2xx`, a `5xx` or a refused credential | `unverified`: the id is what opened the resource | The control |
-| That control gets another `2xx`, a `5xx`, no answer, or a refused credential | `unverified` | The control |
-| The control could not go out: the caller was retired or the run cancelled first, or the endpoint draws the very value the run bound | `unverified` | `null` |
-| A write | `unverified` | `null` |
+1. **Its answer names the resource.** The id the run bound in the path is a value
+   of the response body, at any depth: a text exactly, a number by value.
+2. **Its control at another id is refused.** The same read under the same caller,
+   with the resource's path field at the value the endpoint draws, is answered
+   `403`, `404` or `410`.
+3. **It breaches again.** The read, sent once more as it was first sent (same
+   caller, same resource), gets the same status and is judged a `tenant_isolation`
+   breach again.
+
+Anything less leaves the finding **unverified**, a "to review" finding counted in
+`findings_unverified`, and the controls can refute it. Nothing of it is ever an
+LLM suspicion ([ADR-248](adr/runners.md#adr-248)).
+
+| What the controls showed | State | `control` | `resend` |
+| --- | --- | --- | --- |
+| The anonymous request or an invalid credential also got a `2xx` on the same resource | `refuted`: the endpoint is open to anyone, which the policy's own finding reports | That success | `null` |
+| The control at another id: the same `2xx` with the same body | `refuted`: the endpoint answers the same whatever the id | The control | `null` |
+| The control is refused (`403`, `404`, `410`), the answer names the resource, and the re-send breaches again | `confirmed` | The control | `null` |
+| The same, but the re-send did not breach again (another status, or an answer that is no breach) | `unverified` | The control | The re-send |
+| The same, but the re-send could not go out: the caller was retired or the run cancelled first | `unverified` | The control | `null` |
+| The control is refused, but the answer does not name the resource | `unverified` | The control | `null` |
+| The control gets another `2xx`, a redirect, another client error (`400`, `422`, `429`), a `5xx`, no answer, or a refused credential | `unverified` | The control | `null` |
+| The control could not go out: the caller was retired or the run cancelled first, or the endpoint draws the very value the run bound | `unverified` | `null` | `null` |
+| A write | `unverified`, never `confirmed` | `null` | `null` |
+
+An unverified read's `summary` says what stopped it: *"its control at another id
+was refused, and its re-send answered 404"*, or *"its control at another id was
+refused, but no re-send confirmed it"*. `resend` is in the report document only
+([Run detail](../core/protocol/run-detail.md#resend)).
 
 **A write takes no control.** The value a write's endpoint draws may name a
 resource the run did not create, and the run never writes on one. A write only a
-policy caller's success refutes stays unverified.
+policy caller's success refutes stays unverified, and its `summary` says *"a
+write takes no control"*.
+
+!!! note "What `confirmed` rests on"
+    The project's identities file declares the tenants, so a resource one tenant's
+    identity creates is taken as that tenant's. A resource meant to be shared
+    across tenants is reported the same way: there is no opt-out per endpoint. An
+    identity that legitimately acts in every tenant, such as a platform operator,
+    is declared with [`all_tenants`](#all-tenants) and is never sent as another
+    tenant.
 
 ## What it costs
 
 Per endpoint probed: one request per caller of another tenant on a read, one on a
-write; one control per read a caller reached; and the resource's creation, once per
-run and again after a finding. The controls are in the trace and in the endpoint's
-`requests`.
+write; one control per read a caller reached; one re-send per control refused of an
+answer naming the resource; and the resource's creation, once per run and again
+after a finding. The controls and the re-sends are in the trace and in the
+endpoint's `requests`.
 
 ## Declaring tenants { #declare }
 
@@ -135,16 +176,43 @@ Authorization = "Bearer bob-token"
 ```
 
 A file that declares a tenant on some valid identities and not on others is
-refused (`IDENTITIES_INVALID`); an anonymous entry and an invalid one need none.
-The rest of the file is on the
+refused (`IDENTITIES_INVALID`: *"Declare a tenant, or all_tenants = true, on every
+identity with valid credentials in <file>, or neither on any; missing on: ..."*);
+an anonymous entry and an invalid one need none. The rest of the file is on the
 [core REPL reference](../../user-guide/cli-reference.md#commands).
+
+### An identity of every tenant { #all-tenants }
+
+A platform-wide account, such as an operator or a support agent, legitimately
+reads what every tenant created. Declare it with `all_tenants = true` instead of a
+`tenant`:
+
+```toml
+[[identities]]
+label = "operator"
+all_tenants = true
+role = "member"
+[identities.headers]
+Authorization = "Bearer operator-token"
+```
+
+It counts as declaring its tenancy, so the file is accepted. It never creates the
+resource of a probe and is never sent for it as another tenant. It is never
+crossed against an `owner_only` resource of an owner of a tenant, and an
+`owner_only` owner acting in every tenant is crossed only by the anonymous request
+and invalid credentials. Everywhere else it is crossed like any other identity.
+Declaring both `tenant` and `all_tenants` on one identity is `IDENTITIES_INVALID`.
 
 ## Where to change what
 
 | To change | Where |
 | --- | --- |
 | Which endpoints are probed, who creates and who calls | `runtime/runners/auth/tenancy.py` |
-| How the probe joins the policy's own crossings | `runtime/runners/auth/planners.py` |
-| How the controls are sent | `runtime/runners/auth/crossing.py` |
-| How a finding is ruled and settled | `runtime/runners/auth/tenant_controls.py` |
+| How the probe joins the policy's own crossings, and why one is skipped | `runtime/runners/auth/planners.py` |
+| Who is crossed against an owner's resource across tenants | `runtime/runners/auth/crossed_callers.py` |
+| How the controls and the re-sends are sent | `runtime/runners/auth/tenant_ruler.py` |
+| How a finding is ruled, and which refusals count | `runtime/runners/auth/tenant_rulings.py` (`TENANT_REFUSAL_STATUSES`) |
+| Whether a re-send breaches again | `breaches_again`, `runtime/runners/auth/judged.py` |
+| How a group settles by its ruling | `runtime/runners/auth/tenant_settlement.py` |
+| Whether an identity may declare `all_tenants` | `Identity`, `models/runtime/execution.py` |
 | What the oracle reports | `runtime/oracles/access_control.py` |

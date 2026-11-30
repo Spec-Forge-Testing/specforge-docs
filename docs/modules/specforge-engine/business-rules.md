@@ -109,6 +109,15 @@ A numeric string (`"19.90"`) takes part in arithmetic, ordering and aggregation 
 an exact decimal, as described on
 [Engine internals](engine-internals.md#how-a-semantic-property-is-evaluated).
 
+### Float noise { #float-noise }
+
+A JSON float is binary, and arithmetic on it moves its last digits: `0.1 + 0.2` is
+`0.30000000000000004`. A comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) between two
+different numbers, one of them a float, that lie no further apart than one part in
+10^12 of the larger is **undetermined**. A rule such as `total == subtotal + tax`
+is then neither broken nor kept by a server that computes in floats. Two numbers
+further apart, or two decimals and integers, compare exactly.
+
 ### Rounding { #round }
 
 `round` rounds a number to `digits` decimal places, exactly, in decimal: a rule
@@ -173,6 +182,7 @@ against what it expects, is held to that rule
 | --- | --- |
 | The node kinds and their fields | kernel `specforge_contracts/semantic.py` |
 | How a node evaluates | `runtime/oracles/semantic/evaluator.py` |
+| How two operands combine, float noise included | `runtime/oracles/semantic/binary_operations.py` |
 | Rounding and its ties | `runtime/oracles/semantic/rounding.py` |
 | Which texts are dates, and the days between them | `runtime/oracles/semantic/moments.py` |
 | What a response rule reads from the request | `runtime/oracles/semantic/read_back.py`, `runtime/oracles/declared_request.py` |

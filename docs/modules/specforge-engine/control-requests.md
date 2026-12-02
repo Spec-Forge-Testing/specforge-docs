@@ -107,8 +107,11 @@ be accepted alike.
 A **sibling** is the same request with every movable value changed. Candidates come
 in order: free rotations, rotations of values the run accepted, the simplest free
 valid value, free values of at least 4 and 16 characters, then accepted values. It
-sends up to `SIBLING_TRIES` (4), stops at the first answer that is not a 400 or a
-422, and is judged by it.
+sends up to `SIBLING_TRIES` (4), stops at the first answer that is not a 400, a
+422 or a 409 (`SIBLING_PASSED_OVER_STATUSES`), and is judged by it. A 409 refuses
+the sibling's own values for what the target holds now, such as a stock rule on a
+resource the run left empty, so it says nothing about the finding and the next
+sibling is taken.
 
 **A sibling that misses its resource.** A sibling answered 404 (`MISSING_RESOURCE_STATUS`)
 may have moved a reference to a resource the target does not hold, such as a
@@ -121,7 +124,7 @@ and the verdict reads its answer instead. When that request moves nothing, the
 | --- | --- |
 | No sibling can be built | `unverified`, `source` `reproduction` |
 | Every sibling is rejected | `unverified`: the tries ran out, and nothing vouches either way |
-| An answer other than 400, 422 or a 2xx (a 404 after the simplest request too) | `unverified` |
+| An answer other than 400, 409, 422 or a 2xx (a 404 after the simplest request too) | `unverified` |
 | Accepted, and the finding shows a store refusal | `refuted` |
 | Accepted, the resend accepted, another identity accepts | `confirmed` |
 | Accepted, the resend accepted, another identity rejected alike | `refuted`, unless the [named values](#named-value) are rejected for their content, then `confirmed` |

@@ -224,7 +224,11 @@ finding signature to confirm and shrink it. The tick names that stretch with
 - `FindingObserved` events come once shrinking is done, all together. `sent` keeps
   counting the re-sent requests; `total` does not plan them.
 - A run with no signature to confirm, or one that halted before shrinking
-  (cancelled, or a dead target), never reaches `confirming`.
+  (cancelled, or a dead target that does not answer again within the wait
+  [Findings](findings.md#target-down) describes), never reaches `confirming`.
+- A stateless run that [revisits](execution-modes.md#revisits) endpoints confirms
+  what it found before the revisits while `stage` still says `generating`;
+  `confirming` counts only the signatures its last round settles.
 - A performance run's latency findings and crashes are judged without shrinking,
   so they are not among its signatures.
 - A stateless run with `DELETE` endpoints and others confirms the other endpoints'

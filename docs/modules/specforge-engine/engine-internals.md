@@ -213,6 +213,14 @@ unretried (see [Progress and cancellation](progress-and-cancellation.md)). Every
 transport error is returned on the first attempt: a 4xx or 5xx is the API's
 answer, not a fault to paper over, and a malformed URL will never succeed.
 
+**A request that died on a closed kept-alive connection is sent again once.** A
+server may close an idle connection the pool still holds; a request written on it
+fails before any response head comes back, through no fault of the request. The
+transport traces each request's connection (`runtime/http/connection_trace.py`):
+when the request went out on a reused connection and died before the response
+head, it is sent again at once, once, and what that send gets is the request's
+answer. When that send gets no answer either, the first failure stands.
+
 ### The liveness probe { #liveness-probe }
 
 `probe_liveness()` sends up to `LIVENESS_PROBE_ATTEMPTS` (3) `HEAD`s to `base_url`,
@@ -778,9 +786,13 @@ tenants answered with an empty body (none, `""`, `[]`, `{}`) is no finding.
 
 The `role_only` rule is unconditional because the oracle cannot see roles: they
 live on the run's `ExecutionConfig`, not on the response context. The planner is
-what decides — it only ever crosses identities that lack the required role, plus
-the anonymous request — so an expectation carrying `required_roles` already means
-"this caller was not entitled", and a 2xx contradicts it. The per-policy checks
+what decides — it only ever crosses identities it does not entitle, plus the
+anonymous request — so an expectation carrying `required_roles` already means
+"this caller was not entitled", and a 2xx contradicts it. A holder of a role that
+lacks a required attribute is crossed with an expectation carrying
+`required_attributes` and `missing_attributes`; its success is the rule
+`required_attribute` instead of `role_only`
+([Execution modes](execution-modes.md#required-attributes)). The per-policy checks
 are a table keyed by `AccessPolicy`; `public` has no entry because an
 `AccessExpectation` refuses to be built for it.
 
@@ -791,9 +803,10 @@ description spelling out the crossing — "identity 'alice' read a resource owne
 'bob'", "identity 'alice' succeeded without the required role 'teller' or
 'manager'", "an anonymous request succeeded on an endpoint requiring role
 'admin'", "an anonymous request succeeded on an endpoint requiring
-authentication", "identity 'alice' succeeded with an invalid credential", or
-"identity 'bob' of tenant 'globex' reached a resource identity 'alice' created in
-tenant 'acme'". A `role_only` description names the caller and the required roles,
+authentication", "identity 'alice' succeeded with an invalid credential",
+"identity 'alice' holds a required role but succeeded without the required
+attribute 'verified'", or "identity 'bob' of tenant 'globex' reached a resource
+identity 'alice' created in tenant 'acme'". A `role_only` description names the caller and the required roles,
 never the caller's own role: the `identity_label` already points back into the user's identities
 file.
 
@@ -831,7 +844,12 @@ are in [Findings: taxonomy and evidence](findings.md).
   collapses findings that share a signature, in first-seen order, and the group
   keeps the identity of the finding that stands for it.
 - **Shrink.** `shrink_groups` attempts at most two representatives per signature
-  (`MAX_REPRESENTATIVES_PER_SIGNATURE`). The first faithful reproducer stands
+  (`MAX_REPRESENTATIVES_PER_SIGNATURE`), taking the members' identities in turn,
+  and up to six (`MAX_REPRESENTATIVES_WHEN_ANSWERED_OTHERWISE`) while every miss
+  was a re-send answered with another status, neither a refused credential nor a
+  refused permission ([Findings](findings.md#signature)). A re-send refused a
+  permission its request had leaves the group `unverified`, not `flaky`
+  (`lost_a_permission`). The first faithful reproducer stands
   for the group's untouched members (counted `collapsed`); a member that was
   never attempted counts `unverified`; one whose shrink did not reproduce counts
   `flaky` — **measured here, where it is observed, never derived by
@@ -979,7 +997,7 @@ each a `TruncationReason`:
 | `DEADLINE_EXCEEDED` | the endpoint's `deadline_ms` elapsed before a batch |
 | `INFRASTRUCTURE_ABORT` | `MAX_INFRA_FAILURES` target failures, not all of them judged failures, target still answering a probe, and no control request settling them ([Findings](findings.md#states)) |
 | `TARGET_DOWN` | those failures, and a liveness probe confirms the target is down |
-| `ENDPOINT_UNRESPONSIVE` | those failures were timeouts, and the endpoint's minimal valid request timed out twice while the target answered a probe: one `unresponsive_endpoint` finding ([Endpoints that never answer](unresponsive-endpoints.md)); the run goes on with the next endpoint |
+| `ENDPOINT_UNRESPONSIVE` | those failures were timeouts, and the endpoint's minimal valid request timed out three times, each after a longer wait, while the target answered a probe: one `unresponsive_endpoint` finding ([Endpoints that never answer](unresponsive-endpoints.md)); the run goes on with the next endpoint |
 | `GENERATION_EXHAUSTED` | a phase never produced a single generatable candidate |
 
 The target failures are `TARGET_FAILURE_CATEGORIES`: `timeout`, `availability`

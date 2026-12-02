@@ -100,6 +100,7 @@ and that they answer 401. Credentials never leave your machine. Users say who ca
 what is part of the rules. A user may also name its organization with `tenant`; then `auth`
 checks that what only its owner may read stays inside the owner's organization. Name a tenant
 on every user with valid credentials or on none: a file that names it only on some is refused.
+A user that legitimately acts in every organization is written `all_tenants = true` instead.
 
 **Allow side effects** is one switch for every run of the plan. What it lets through is described
 in [Side effects](llm-rules-and-side-effects.md#side-effects). A [saved preset](saved-presets.md#side-effects-saved-in-a-preset)

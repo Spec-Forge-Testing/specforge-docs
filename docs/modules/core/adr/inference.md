@@ -531,3 +531,56 @@ rule as the quote grounded it.
 A pattern rule a normalizing handler does not enforce on the raw value is reported
 as a suspicion, never as a defect. A pattern rule the code enforces as sent keeps
 its grounds. The check reads only code the model was shown, and only Python.
+
+---
+
+## ADR-250 — An attribute founds a defect only from what the operation publishes { #adr-250 }
+
+**Status:** accepted · Extends [ADR-201](#adr-201) · `services/fuzz/grounding/policy.py`, `services/fuzz/grounding/quotes.py`, `services/fuzz/grounding/relevance.py`, `services/fuzz/grounding/rules.py`, `services/fuzz/grounding/table.py`; engine `runtime/runners/access_identities.py`, `models/runtime/attributes.py`, `models/runtime/grounds.py`; kernel `specforge_contracts/access.py`
+
+### Context
+
+A `role_only` policy may require attributes besides a role: a `staff` caller who
+is also `verified`. The run then crosses a holder of the role without the
+attribute, and a success is a defect. A model finds attributes in the code around
+a handler (`if user.is_verified`), but code that reads an attribute may not gate
+the endpoint on it the way the contract says: the check can sit in another branch,
+guard another action, or only log. A quote found in that code is real and the
+requirement is still unproven, so a defect on it could accuse a correct API.
+
+### Decision
+
+**The attributes are grounded apart from the roles.** A policy's
+`required_attributes` carry their own grounds, and a `required_attribute` finding
+rests on those alone, never on the roles'.
+
+**Stated only on the operation's own words.** A model's attributes are `stated`
+only when its quote is found, on whole words, in the operation's description or
+summary, and names each attribute (its words in any order, or an identifier that
+spells it, a leading `is_` or `has_` dropped). A quote found only in the code is
+`assumed`, `downgraded` `attribute_not_stated`, with its `origin` kept. A quote
+that leaves an attribute unnamed is `quote_unrelated`. An author's attributes rest
+on the author's word.
+
+**An assumption never narrows what is verified.** Attributes that rest on an
+assumption, which no identity holding a role declares, are set aside for the run:
+the endpoint is crossed by its roles alone, with an engine warning. Only attributes
+the operation states leave an endpoint unprobed, `required_attribute_unheld`, when
+no identity holds them.
+
+### Rejected
+
+- **Grounding the attributes on any quote the code holds.** The code shows what a
+  handler reads, not what it requires; the operation's description is what the API
+  promises its callers.
+- **Grounding them with the policy's roles.** A role the code compares and an
+  attribute it reads nearby are separate claims; one quote cannot carry both.
+- **Leaving an endpoint unprobed for attributes only assumed.** The model's guess
+  would decide that a role-only endpoint goes unchecked.
+
+### Consequences
+
+A holder of a role reaching an endpoint its description says requires an
+attribute is a defect; one the code only suggests is an LLM suspicion. An identities
+file without attributes still gets every role-only endpoint crossed whose
+attributes the operation does not state.

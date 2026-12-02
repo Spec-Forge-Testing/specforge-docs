@@ -817,6 +817,16 @@ When the reproduced rejection refuses values the run had already seen accepted a
 the endpoint, the store may now hold them, and the finding is left unverified
 rather than confirmed.
 
+**A rejection that names no field is checked against the rest of the request.**
+The engine fills every field the case leaves free, and a 400 or 422 that names
+none may refuse one of those instead: a referenced record in a state that does
+not admit the operation, for instance. One control is sent, the reproduced
+request without the case's own fields (an optional one dropped, a required one
+at its simplest valid value). Rejected the same way, the case's values are not
+what the server refuses, and the finding is left unverified with that control as
+its evidence. Accepted, the finding stands confirmed. Any other answer, or a
+request that holds nothing beside the case, leaves it as it was.
+
 ### Rejected
 
 - **Judging every case sent.** A case with a value left out is another request;
@@ -1162,3 +1172,55 @@ A response that returns a password hash or a private key is reported whether or
 not the schema declares it, and a masked value is not. A name with no word
 boundary (`passwordhash`) is not a stored secret, and is judged only when
 undeclared. An endpoint without a response contract is not judged by this rule.
+
+---
+
+## ADR-249 — A re-send refused a permission its request had is unverified, not flaky { #adr-249 }
+
+**Status:** accepted · Extends [ADR-228](sessions.md#adr-228) · `runtime/findings/resend_refusal.py`, `runtime/findings/shrinker.py`, `runtime/findings/constants.py`, `runtime/runners/confirmable.py`, `runtime/runners/resilience/confirmation.py`, `models/runtime/evidence.py`; core `services/finding_summary/state_suffix.py`
+
+### Context
+
+`flaky` says the API answered differently when asked again. A re-send answered
+`403`, where the finding's own request got neither `401` nor `403`, did not ask the
+same question: between the two, the caller lost a permission it had (a role
+revoked by an earlier request, an account locked, a quota spent). Counting that as
+a miss turns a finding the run could not check into one the API did not
+reproduce. A reader of `flaky` also never saw what the re-send got back, so could
+not tell the two apart.
+
+### Decision
+
+**Such a re-send does not count as a miss.** Unless another member of the group
+confirms it, the finding is `unverified`, not `flaky`, and carries that re-send in
+`resend`; its summary says *"its re-send was refused (403), so it could not be
+checked again"*. A `resilience` finding is left so only when every emission of its
+attack sent again was refused.
+
+**An `access_control` finding is never left so.** A `403` is the answer its
+policy expects. A `401` is a refused credential, which the session watch already
+handles ([ADR-228](sessions.md#adr-228)).
+
+**What a re-send got back is published.** A `flaky` finding carries its first
+re-send that did not reproduce in `resend`, and its summary ends with what it
+answered; it is not a control, and nothing judged against a control reads it. An
+`unverified` finding with neither control nor re-send says why it was not retried,
+in `untried`.
+
+**A group tries more members while its misses are answered otherwise.** Members
+are taken by identity in turn, and up to six of them while every miss was a
+re-send answered with another status, neither refusing the credential nor a
+permission.
+
+### Rejected
+
+- **Re-sending under another identity.** Who sent a request is part of what the
+  finding found; a re-send under someone else confirms something else.
+- **Treating every `403` alike.** On an access finding the `403` is the expected
+  answer, and on a request that already got `403` it is the same answer.
+
+### Consequences
+
+`findings_flaky` counts only findings the API did not reproduce, and
+`findings_unverified` the ones the run could not check again. A reader sees, for
+each unconfirmed finding, what its re-send got or why there was none.

@@ -30,7 +30,7 @@ reads the run, and only `get_run` answers it.
 | `findings_llm_suspicions_covered` | The suspicions a confirmed defect of the run already covers: the entries of `llm_suspicions` whose [`covered_by`](#covered-suspicions) is not `null`. Counted when the report is built or `get_run` reads the run, never stored; always `0` in a replay. Not on a run's row in `list_runs`. |
 | `findings_collapsed` | Occurrences left unshrunk because a faithful representative of their signature stands for them. |
 | `findings_flaky` | Occurrences shrinking tried and could not reproduce a second time: not findings, and not distinct defects. |
-| `findings_unverified` | Occurrences never tried (the run ended first, or the search had no candidate) or whose control request could not judge them; in a stateful run, what the step controls left unjudged; in `auth`, every finding only a contract can judge, and each caller of another tenant its controls did not refute ([Tenant isolation](../../specforge-engine/tenant-isolation.md#controls)). |
+| `findings_unverified` | Occurrences never tried (the run ended first, or the search had no candidate), whose control request could not judge them, or whose re-send was refused a permission their request had ([below](#resend)); in a stateful run, what the step controls left unjudged; in `auth`, every finding only a contract can judge, and each caller of another tenant its controls neither refuted nor confirmed ([Tenant isolation](../../specforge-engine/tenant-isolation.md#controls)). |
 | `findings_refuted` | Occurrences whose minimal request reproduced while its control request showed the same signal, so the input was not the cause; in `auth`, each caller of another tenant its controls refuted; `0` where no control is sent. |
 | `requests_shrink` | Requests sent while shrinking, and while `resilience` confirms its server errors; each entry of `endpoints` carries its share, and the entries add up to it ([below](#requests-shrink)). |
 | `stateful_chains` | Producer chains a `stateful` consumer sent inside its step that put at least one request on the wire, the shrink's not counted; `null` outside a `stateful` run. |
@@ -170,7 +170,7 @@ an intrinsic invariant, or a contract inferred without grounds.
 | --- | --- |
 | `basis` | `stated` (the code, the operation or the author states the rule) or `assumed` (the model assumed it from what the field means) |
 | `quote` | The text the model quoted for it; `null` for a rule it called assumed |
-| `downgraded` | Why a rule is taken as `assumed`: `no_quote` (it quoted nothing), `quote_not_found` (the quote is not in what the model was shown) `quote_unrelated` (a keyword's quote names neither its field, in the quote or in the function or spec pointer it was found in, nor its value), `pattern_on_transformed` (the code quoted for an input rule's pattern matches it against the field transformed, trimmed, upper-cased or otherwise normalized, never as it is sent; its `origin` is kept), `contradicted_by_seed` (a seed case of the same model contract that expects acceptance breaks the rule; the case is downgraded with it) or `contradicted_by_bounds` (a seed case that expects rejection keeps every bound its own contract declares); `null` otherwise. A business rule, an access policy and a seed case are never `quote_unrelated`. When each applies is on [Grounding a model's rules](../grounding.md#downgraded) |
+| `downgraded` | Why a rule is taken as `assumed`: `no_quote` (it quoted nothing), `quote_not_found` (the quote is not in what the model was shown) `quote_unrelated` (a keyword's quote names neither its field, in the quote or in the function or spec pointer it was found in, nor its value), `pattern_on_transformed` (the code quoted for an input rule's pattern matches it against the field transformed, trimmed, upper-cased or otherwise normalized, never as it is sent; its `origin` is kept), `attribute_not_stated` (the attributes a `role_only` policy requires are quoted from the code, not from the operation's description or summary; its `origin` is kept), `contradicted_by_seed` (a seed case of the same model contract that expects acceptance breaks the rule; the case is downgraded with it) or `contradicted_by_bounds` (a seed case that expects rejection keeps every bound its own contract declares); `null` otherwise. A business rule, an access policy's roles and a seed case are never `quote_unrelated`; the attributes a policy requires are, when the quote leaves one unnamed. When each applies is on [Grounding a model's rules](../grounding.md#downgraded) |
 | `origin` | Where the quote, or the rule, is written: `{kind: "code", file, function, start_line, end_line}` (lines counted from 1, `file` relative to the analysis' tree), `{kind: "spec", pointer}` (a JSON Pointer into the operation the model was shown), `{kind: "fixture", file, pointer}`, or `null` |
 
 `inspect_finding_source` answers `rule_source` (`{file, function, start_line,
@@ -198,13 +198,58 @@ request it was observed on, in each entry of the report document's
 | `observed_headers` | The headers that request carried, as a crash's `sanitized_headers` |
 
 Both are redacted exactly as a crash's reproducer is: credential headers, the
-fields the analysis's contract declares sensitive and the built-in secret names
-read `***`, and a credential the request sent is scrubbed wherever either carries
+fields the analysis's contract declares sensitive, those a schema of the endpoint
+declares `format: password`, and the built-in secret names read `***`, and a credential the request sent is scrubbed wherever either carries
 it. Neither is cut for size, and neither is minimal: it is the request as it was
 sent. Both are `null` together for a finding stored before protocol `0.2.6`. A
 crash and an LLM suspicion carry neither, since their reproducer says what they
 sent. The HTML report folds both into the **Request sent** cell of the
 unconfirmed findings table.
+
+The summary of an unconfirmed finding says how many times the run observed it,
+its `represented_findings`: *"(observed 3 times; it did not reproduce)"*.
+
+## What a re-send got, and why one was not retried { #resend }
+
+Each entry of the report document's `unconfirmed_findings` carries two more
+fields. Only the report document publishes them: an unconfirmed finding of
+`get_run` or `get_finding` carries neither, and says what they hold at the end of
+its `summary`.
+
+| Field | Holds |
+| --- | --- |
+| `resend` | What sending the finding's own request again got back when that did not reproduce it: `{status_code, latency_ms, error}`, `status_code` `null` and `error` the transport category when no response came. It is the first such re-send of the group; for a `resilience` finding, the last emission of the attack sent again that was not refused a permission, else its last |
+| `untried` | Why an `unverified` finding with neither `control` nor `resend` was not retried, one of the [`untried` values](vocabularies.md#untried-reason) |
+
+**A re-send is not a control.** `control` stays `null` on a `flaky` finding, and
+nothing judged against a control reads `resend`. The `summary` ends with what the
+re-send answered:
+
+> `POST /orders` answered 500 to a request setting `quantity = -1` (observed 3
+> times; it did not reproduce: its re-send answered 200).
+
+**A re-send refused a permission leaves the finding unverified.** A re-send
+answered `403` where the finding's own request got neither `401` nor `403` could
+not check the finding again: the run lost a permission its request had. Unless
+another member of its group confirms it, the finding is `unverified`, not `flaky`,
+with that re-send in `resend`, and its `summary` says *"its re-send was refused
+(403), so it could not be checked again"*. A `resilience` finding is left so only
+when every emission of its attack sent again was refused. An `access_control`
+finding is never left so, since a `403` is the answer it expects, and a `401` on
+the re-send is a refused credential, handled as a lost session
+([Identities and sessions](../../specforge-engine/sessions.md#watch))
+([ADR-249](../../specforge-engine/adr/findings.md#adr-249)).
+
+The one `access_control` finding that is `unverified` with a `resend` is a read
+from another tenant whose control was refused and whose re-send did not breach
+again; its `summary` says *"its control at another id was refused, and its re-send
+answered 404"*, and one never re-sent says *"its control at another id was
+refused, but no re-send confirmed it"*
+([Tenant isolation](../../specforge-engine/tenant-isolation.md#controls)).
+
+`resend` is `null` on every other entry, on a `flaky` finding of a `stateful` run,
+and on one stored before it was kept; `untried` is `null` on every entry it does
+not explain.
 
 ## Requests refused their credentials { #requests-refused }
 

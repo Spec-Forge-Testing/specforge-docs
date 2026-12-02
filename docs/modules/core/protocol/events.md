@@ -108,11 +108,18 @@ finding, a *signature*, to confirm and shrink it. That can take a while, and no
   explores the endpoints that [end the session](../../specforge-engine/session-endings.md#last)
   in a last round of their own, after the `DELETE` endpoints, the same way:
   `confirming` then counts only that round's signatures.
+- A `stateless` run that [revisits](../../specforge-engine/execution-modes.md#revisits)
+  endpoints once they are explored confirms what it found before the revisits
+  while `stage` still says `generating`: a revisit sends no `endpoint_started`,
+  and `confirming` counts only the signatures the run's last round settles. A
+  signature an earlier round settled is not settled again.
 - The `finding` events arrive together once confirming is done. `sent` keeps
   rising with the re-sent requests; `total` does not count them.
 - A run with nothing to confirm never says `confirming`, nor does one that stopped
-  before confirming (cancelled, or the target down); the latter leaves what it
-  found unverified.
+  before confirming (cancelled, or the target down and not answering again within
+  the wait [Findings](../../specforge-engine/findings.md#target-down) describes);
+  the latter leaves what it found unverified. A run whose target answers again
+  within that wait says `confirming` when it confirms.
 - A run cancelled while confirming keeps the signatures it confirmed; the rest
   settle at once, unverified.
 - A `performance` run's latency findings and crashes need no confirming, so they

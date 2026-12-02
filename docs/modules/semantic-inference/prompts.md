@@ -231,6 +231,18 @@ the owner while its check compares a role (`if user.role != "member"`, rejecting
 with "only the author of a post may edit it"), the message says who may call, and
 the model gives `owner_only`, not `role_only`.
 
+A requirement that is not a role (a flag on the user such as `is_staff`, a claim, a
+verified email) goes in `required_attributes`, `{"names": [...], "grounds": {...}}`,
+each attribute once, spelled as the code spells it, and only with `role_only`: the
+caller must hold one of the roles and every attribute. A role is never an
+attribute, nor an attribute a role. Its grounds are its own, apart from the
+policy's: the words of the operation description that state the attribute, or the
+code when only the code requires it
+([Grounding a model's rules](../core/grounding.md#attributes)). When the operation
+description or summary states who may call and the code that authorizes the call
+checks less or something else, the model gives the policy as the operation states
+it, quoting the operation: the difference is what the run finds.
+
 ### The seed cases
 
 `section_seed_cases.j2` asks for the exact requests with the best chance of making
@@ -262,7 +274,8 @@ How the engine sends and judges the cases is on
 ### The grounds
 
 `grounds.j2` asks, for every rule the answer gives (a schema keyword, a business
-rule, the access policy, a seed case's `expects`), what it rests on:
+rule, the access policy and its `required_attributes`, a seed case's `expects`),
+what it rests on:
 `{"basis": "stated", "quote": "..."}`, the exact line of the source context or the
 operation that states it, at most 200 characters, or `{"basis": "assumed"}` for a
 rule nothing shown states but the field's meaning imposes. The model is asked to

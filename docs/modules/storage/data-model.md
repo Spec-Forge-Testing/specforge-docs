@@ -223,6 +223,7 @@ field, a [`LatencyRecord`](#value-objects), sampling only requests that reached 
 | `held_back_by` | TEXT | yes | — | The risk flag that kept the safety guard from probing the endpoint; NULL when it was probed. |
 | `held_back_via` | TEXT | yes | — | The id of the endpoint whose risk flag held this one back, its own id when its own flag did; NULL exactly when `held_back_by` is. |
 | `unprobed_reason` | TEXT | yes | — | Why the run sent nothing here: by the mode's design, or because an access precondition could not be met (one of the [`unprobed_reason` values](../core/protocol/vocabularies.md#unprobed-reason)). |
+| `tenant_probe_skipped` | TEXT | yes | — | Why `auth` crossed this endpoint without probing it from another tenant, `no_tenant_pair` or `resource_unprovisioned` ([values](../core/protocol/vocabularies.md#tenant-probe-skipped)); NULL when it probed it, when the endpoint does not qualify, in a run declaring no tenant, and on a row stored before version 33. |
 | `load_profile` | TEXT | yes | — | JSON list of the concurrency-ladder steps a performance run measured here. |
 | `by_category` | TEXT | yes | — | JSON object: error category → requests at this endpoint that ended in it. |
 | `held_back_transitions` | TEXT | yes | — | JSON object: follow-up endpoint id the safety guard kept from being sent → why. |
@@ -291,6 +292,8 @@ reproducer: `status_code`, `minimal_payload`, `sanitized_headers` and `response_
 | `reproducer_steps` | TEXT | yes | — | JSON list of the steps of a stateful finding's minimal sequence: each one's position in the run's trace and how it binds to the steps before it; NULL on a stateless finding. |
 | `observed_payload` | TEXT | yes | — | JSON payload, keyed by zone, the first request of an unconfirmed finding's group sent, secrets already redacted by the engine; NULL on a reproduced finding, whose `minimal_payload` holds its reproducer. |
 | `observed_headers` | TEXT | yes | — | JSON request headers that request carried, secrets already redacted by the engine; NULL exactly when `observed_payload` is. |
+| `resend` | TEXT | yes | — | JSON object of what re-sending the finding's own request got back when it did not reproduce: its status, latency and error; on a `flaky` finding, and on an `unverified` one whose re-send was refused a permission; NULL on any other finding, and on one stored before version 29 ([resend](../core/protocol/run-detail.md#resend)). |
+| `untried` | TEXT | yes | — | Why an `unverified` finding no control and no re-send explains was not retried, one of `UNTRIED_REASONS` ([values](../core/protocol/vocabularies.md#untried-reason)); NULL on any other finding, and on one stored before version 31. |
 
 Constraints: `analysis_endpoint_id` is `ON DELETE SET NULL`. `request_origin` CHECK in its
 three values and `rule_basis` CHECK in its two. Three pairs are
@@ -493,7 +496,7 @@ raises a typed error before the INSERT ([ADR-080](adr/repositories.md#adr-080)).
 | `runs.oracle_scope` | `ORACLE_SCOPES` | `contract`, `contract_free` | `InvalidOracleScopeError` |
 | `analysis_endpoints.disposition` | `ENDPOINT_DISPOSITIONS` | `targeted`, `excluded`, `filtered`, `reached_by_transition` | `InvalidDispositionError` |
 | `run_producer_exclusions.disposition` | `PRODUCER_EXCLUSION_DISPOSITIONS` | `schema_only`, `withheld` | `InvalidDispositionError` |
-| `run_producer_notes.kind` | `PRODUCER_NOTE_KINDS` | `reasked`, `invalid_rule`, `unknown_field`, `unbound_bundle`, `unfollowable`, `undeclared_echo`, `incoherent_keyword`, `superseded_by_enum`, `invalid_seed_case`, `path_parameter`, `empty_seed_case`, `assumed_over_declared`, `unverified_quote`, `contradicted_by_spec`, `declared_login_unseeded`, `unresolved_rule`, `contradicted_by_its_rule` | `InvalidProducerNoteKindError` |
+| `run_producer_notes.kind` | `PRODUCER_NOTE_KINDS` | `reasked`, `invalid_rule`, `unknown_field`, `unbound_bundle`, `unfollowable`, `undeclared_echo`, `incoherent_keyword`, `superseded_by_enum`, `invalid_seed_case`, `path_parameter`, `empty_seed_case`, `assumed_over_declared`, `unverified_quote`, `contradicted_by_spec`, `declared_login_unseeded`, `unresolved_rule`, `contradicted_by_its_rule`, `union_refinement_dropped` | `InvalidProducerNoteKindError` |
 | `run_identity_sessions.standing` | `IDENTITY_STANDINGS` | `accepted`, `unchecked` | `InvalidIdentityStandingError` |
 | `run_identity_sessions.unchecked_reason` (when set) | `UNCHECKED_REASONS` | `no_witness`, `no_credentials`, `target_unanswered` | `InvalidUncheckedReasonError` |
 | `findings.rule_basis` (when set) | `RULE_BASES` | `stated`, `assumed` | `InvalidRuleBasisError` |
@@ -502,7 +505,8 @@ raises a typed error before the INSERT ([ADR-080](adr/repositories.md#adr-080)).
 `seeded`), enforced by the schema's CHECK alone, as `replay_defect_verdicts.verdict` is. So
 are `run_endpoint_stats.session_ending_disposition`, in the values of `SESSION_DISPOSITIONS`
 (`last`, `skip`, `keep`), and `session_ending_source`, in those of `SESSION_ENDING_SOURCES`
-(`user`, `model`, `assumed`).
+(`user`, `model`, `assumed`); `run_endpoint_stats.tenant_probe_skipped`, in those of
+`TENANT_PROBE_SKIPS`; and `findings.untried`, in those of `UNTRIED_REASONS`.
 
 What each value means to a reader: [run status](../core/protocol/vocabularies.md#run-status),
 [oracle scope](../core/protocol/vocabularies.md#oracle-scope), [coverage](../core/protocol/vocabularies.md#coverage),

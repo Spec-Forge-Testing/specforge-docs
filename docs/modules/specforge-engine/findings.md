@@ -72,7 +72,9 @@ finding's `rule_id`, so one endpoint reports one finding per rule. An
 **intrinsic** rule is the invariant's own; its id repeats the invariant. An
 `access_control` finding of a caller of another tenant names the rule
 `tenant_isolation`, which the project's identities declare
-([Tenant isolation](tenant-isolation.md)). The two seed-case invariants cite the
+([Tenant isolation](tenant-isolation.md)); one of a caller holding a required role
+without a required attribute names the rule `required_attribute`
+([Execution modes](execution-modes.md#required-attributes)). The two seed-case invariants cite the
 seed case itself, its `id` as the rule's; a case's request judges the business rule
 the case names first ([Business rules](business-rules.md#seed-cases)). Only
 `access_control` is **identity-scoped**: the identity that sent the request tells
@@ -88,7 +90,7 @@ object, built from declared names only: `response` for the body's root,
 `response.owner` for a declared nested object, never a key the server chose
 ([ADR-157](adr/strategies.md#adr-157)).
 
-`sensitive_data_exposure` judges every successful response by two rules
+`sensitive_data_exposure` judges every successful response by four rules
 ([Secrets in responses](secrets-in-responses.md)). An **undeclared secret**, rule
 `response.<key>`, is a secret-looking key the object holding it does not declare,
 judged on every successful response whose status declares a body schema, and on
@@ -96,12 +98,16 @@ the successful response to a poisoned request whether or not one is declared. A
 **stored secret**, rule `stored_secret.response.<key>`, is a password hash, a
 salt or a private key the response returns, judged on every successful response of
 an endpoint that declares a response, **declared or not**
-([ADR-232](adr/findings.md#adr-232)). A replay, which judges without a contract,
+([ADR-232](adr/findings.md#adr-232)). A **password field**, rule
+`format_password.response.<key>`, is a field a schema of the endpoint declares
+`format: password` that the response returns holding a secret. **Another
+identity's credential**, rule `foreign_credential`, is a credential of another
+identity of the run returned to its caller. A replay, which judges without a contract,
 can see an undeclared secret again only when the recorded request was poisoned
 ([ADR-158](adr/findings.md#adr-158)).
 
 `unresponsive_endpoint` is reported by the `stateless` runner itself, not by an
-oracle: an endpoint whose minimal valid request times out twice while the API
+oracle: an endpoint whose minimal valid request times out three times while the API
 answers its liveness probe ([Endpoints that never answer](unresponsive-endpoints.md)).
 
 `FindingCategory` and `Severity` are closed; their meanings are in the
@@ -137,10 +143,10 @@ What each invariant puts in the slots:
 | Invariant | `expected` | `observed` | `location` | `marker` |
 | --- | --- | --- | --- | --- |
 | `not_a_server_error` | — | the status, or the transport error | — | `connection_dropped` when the connection was cut |
-| `unresponsive_endpoint` | — | the milliseconds the second minimal valid request waited | — | — |
-| `access_control` | `{policy, owner}`, `{policy, roles}` (a list, with `role` beside it when the policy names exactly one; a finding stored with `role` alone still reads), `{policy, invalid_credential}`, or `{policy, invalid_credential, creator, tenant, caller_tenant}` for a caller of another tenant | the status | `caller` (none when anonymous) | the policy |
+| `unresponsive_endpoint` | — | the milliseconds the third minimal valid request waited | — | — |
+| `access_control` | `{policy, owner}`, `{policy, roles}` (a list, with `role` beside it when the policy names exactly one; a finding stored with `role` alone still reads), `{policy, roles, attributes, missing_attributes}` for a holder of a role without a required attribute (`role` beside them when the policy names one), `{policy, invalid_credential}`, or `{policy, invalid_credential, creator, tenant, caller_tenant}` for a caller of another tenant | the status | `caller` (none when anonymous) | the policy |
 | `mass_assignment` | — | the value echoed back | `request_field` `body.<path>` of the key (`body.role`, `body.user.role`) | — |
-| `sensitive_data_exposure` | — | the pointer of every undeclared secret key, or of every stored secret key, in order of appearance | `response_body` `""` | — |
+| `sensitive_data_exposure` | — | the pointer of every undeclared secret key, of every stored secret key, or of every password field, in order of appearance; for `foreign_credential`, the labels of the identities whose credential it shows | `response_body` `""`; `caller` for `foreign_credential` | — |
 | `undeclared_response_field` | each schema path holding an undeclared key, with the property names it declares | `{pointers, omitted}`: the first 20 pointers of undeclared keys, and how many more | `response_body` `""` | — |
 | `information_disclosure` | — | the fragment that leaked | the poisoned field (none: the [whole request](disclosure.md#scope)) | the [disclosure marker](disclosure.md#markers) |
 | `reflected_payload` | — | the reflected text | the poisoned field | the attack family |
@@ -231,17 +237,35 @@ A group spends at most `CAUSE_PROBES_PER_SIGNATURE` (3) probes and
 `MAX_REPRESENTATIVES_PER_SIGNATURE` (2) shrinks. Every request the walk sends
 counts in `requests_shrink`.
 
+**Which members are tried.** Confirming a group tries its members taking their
+identities in turn: the first member of each identity, then the second of each,
+and so on, the members of live identities first. It stops at two members, unless
+every one that missed did so on a re-send answered with another status than the
+finding's, neither refusing its credential nor a permission: then it goes on to
+`MAX_REPRESENTATIVES_WHEN_ANSWERED_OTHERWISE` (6). A finding observed under several
+identities is so tried under each before the group gives up.
+
 ## Finding states { #states }
 
 | State | Meaning | Counted in |
 | --- | --- | --- |
 | `confirmed` | The shrunk payload reproduced the finding, and a control request, when its invariant has one, did not show the same signal. | `findings_confirmed` |
 | `llm_suspicion` | Reproduced exactly as a confirmed finding, but the rule it stands on is one the model assumed: its `grounds.basis` is `assumed`. Listed as an `LlmSuspicionFinding`, never as a defect, and never in the signal. | `findings_llm_suspicions` |
-| `flaky` | The shrunk payload did not reproduce it. | `findings_flaky` |
-| `unverified` | Never checked: the run stopped first or the member was never attempted, or its control request got no answer (a timeout, a refused connection) or an answer that cannot judge it (a rejection, a success with nothing to echo in), so there is nothing to judge it against. | `findings_unverified` |
+| `flaky` | The shrunk payload did not reproduce it. The report shows what that re-send got back in `resend` ([Run detail](../core/protocol/run-detail.md#resend)). | `findings_flaky` |
+| `unverified` | Never checked: the run stopped first or the member was never attempted (`untried` says why), its control request got no answer (a timeout, a refused connection) or an answer that cannot judge it (a rejection, a success with nothing to echo in), so there is nothing to judge it against, or its re-send was refused a permission its own request had (below). | `findings_unverified` |
 | `refuted` | The shrunk payload reproduced it, and its control request showed it is not a defect: the input was not the cause, or the rejection was a conflict with stored state. Listed as a `RefutedFinding` with that control, never as a defect. | `findings_refuted` |
 
 The five states are the members of `FindingState`.
+
+**A re-send refused a permission is not a miss.** A re-send answered `403` where
+the finding's own request got neither `401` nor `403` did not test the finding: the
+run lost a permission between the two (`lost_a_permission`,
+`runtime/findings/resend_refusal.py`). Unless another member of its group
+confirms it, the finding is `unverified`, not `flaky`, and keeps that re-send as
+its evidence. A `resilience` finding is left so only when every emission of its
+attack sent again was refused. An `access_control` finding never is, since `403`
+is the answer it expects, and a `401` is a refused credential, which the session
+watch handles ([ADR-249](adr/findings.md#adr-249)).
 
 **Which reproduced findings are suspicions.** Every verdict that cites a
 producer's rule carries that rule's grounds: the inferred keyword the poisoned
@@ -265,7 +289,9 @@ reported. A seed case expecting acceptance is judged only on a rejection of its
 own values: a rejection naming only a field the case leaves free, or refusing what
 the store holds, is judged as a rejected valid request instead, and one refusing
 values the run already saw accepted at the endpoint is left unverified
-([ADR-203](adr/findings.md#adr-203)).
+([ADR-203](adr/findings.md#adr-203)). A `null` the case sets never counts among
+those values: a case whose every value but its `null`s was accepted before is left
+unverified, and one setting only `null`s stays a finding.
 
 Each mode reaches the states its own way ([ADR-192](adr/findings.md#adr-192)):
 
@@ -275,7 +301,7 @@ Each mode reaches the states its own way ([ADR-192](adr/findings.md#adr-192)):
 | `stateful` | The minimal sequence re-sent, then the same control at its last step. |
 | `performance` | A latency finding (`latency_sla`, `latency_degradation`) and a crash (`not_a_server_error`, `resilience_degradation`) are reported as observed: the measurement or the crash is its own evidence, and a degradation is measured twice first. Every finding judged against the contract goes through the stateless shrink and control, so it can end `flaky`, `refuted` or `unverified`. |
 | `resilience` | `confirmed` or `flaky` by resending its attack; never `refuted` ([Run depth](run-depth.md#confirming-a-server-error)). |
-| `auth` | An `access_control` finding is `confirmed`: the crossing is its control. A crash a crossing provokes is `confirmed` as observed. Any finding judged against the contract is `unverified`, since the crossing controls no such invariant. |
+| `auth` | An `access_control` finding is `confirmed`: the crossing is its control. A caller of another tenant is `confirmed` only on a read its controls and its re-send stand ([Tenant isolation](tenant-isolation.md#controls)). A crash a crossing provokes is `confirmed` as observed. Any finding judged against the contract is `unverified`, since the crossing controls no such invariant. |
 
 **Control requests** ([ADR-151](adr/findings.md#adr-151)). `mass_assignment`,
 `input_induced_timeout`, `contract_completeness` and, on a rule only a produced
@@ -296,14 +322,39 @@ unverified ([ADR-167](adr/findings.md#adr-167)).
 the infrastructure threshold with the target alive, the engine sends the
 endpoint's minimal valid payload as a control. If it answers in time, each timeout
 of the streak becomes an `input_induced_timeout` finding with the rule `request`,
-and the exploration goes on. If it does not, a `stateless` run waits one request
-timeout and sends it again: answered, the timeouts are judged as above; timed out
-again at a live target, the endpoint is one `unresponsive_endpoint` finding and
-stops with `endpoint_unresponsive` ([Endpoints that never
+and the exploration goes on. If it does not, a `stateless` run sends it twice more,
+each after a longer wait: answered, the timeouts are judged as above; timed out
+a third time at a live target, the endpoint is one `unresponsive_endpoint` finding
+and stops with `endpoint_unresponsive` ([Endpoints that never
 answer](unresponsive-endpoints.md)). A `performance` run stops the endpoint with
 `infrastructure_abort` at the first timed-out control. The stateful mode does not
 do this: its streak spans endpoints, so there is no single request to control
 against.
+
+### A target that went down { #target-down }
+
+A `stateless` or `performance` run cut `target_down` may still hold findings to
+confirm. Before it leaves them `unverified`, it waits for the target to answer a
+`HEAD` again, 30 seconds at most (`TARGET_REVIVAL_WAIT_S`), its pauses and its
+`HEAD`s counted alike.
+
+- **The target answers.** Those findings are confirmed as in any other run, and the
+  run still ends `aborted` with the same `truncation`: what was left unexplored
+  stays unexplored. Such a run says `confirming` while it confirms.
+- **It does not.** Every one stays `unverified` with `untried` `run_stopped`.
+- **A timeout is not re-sent to a target just back.** A finding of
+  `input_induced_timeout` or `unresponsive_endpoint` stays `unverified` with
+  `untried` `run_stopped`: a server recovering is slow for reasons of its own.
+- **Down again.** After each group it re-sends, the run probes the target the way it
+  judged it down (up to three `HEAD`s). Down again, that group is `unverified`, never
+  confirmed, with `untried` `target_down_again`, and every later group is
+  `unverified` with `run_stopped`, with no second wait.
+- **A cancellation** during the wait or a probe ends it at once: the group just
+  re-sent is `unverified` with `run_stopped`, and nothing more is sent.
+
+In a `performance` run the latency and crash findings reported as observed are
+judged before the wait and without it. The waiting and the probing live in
+`runtime/runners/target_revival.py`.
 
 ## Redaction { #redaction }
 
@@ -332,7 +383,10 @@ A token beside `count`, `page`, `next`, `cursor`, `limit`, `total`, `usage` and
 similar words is a counter or a cursor (`next_page_token`, `max_tokens`), and a
 session beside `count`, `name`, `length`, `duration` or `timeout` is an attribute
 of one: neither is withheld, and neither is `secretary`. The endpoint's declared
-`sensitive_fields` are withheld too.
+`sensitive_fields` are withheld too, and so is every field a schema of the
+endpoint, in the request or a response, declares `format: password`, at any depth.
+A replay's `exchange` withholds the fields the recorded run withheld, before those
+the stored contract declares.
 
 **By location and slot.** An observation is withheld slot by slot. When its
 `location` names a sensitive request field, response pointer or response header,

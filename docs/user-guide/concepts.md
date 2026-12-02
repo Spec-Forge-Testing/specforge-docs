@@ -224,7 +224,14 @@ above `[identities.headers]`). When your identities declare one, `--mode auth` c
 resource only its owner may read stays inside the owner's organization: it re-sends the
 owner's request as each identity of another tenant and flags any that succeeds, and it never
 treats a colleague of the same tenant as an intruder. Declare a tenant on every identity with
-valid credentials, or on none; a file that declares it only on some is refused.
+valid credentials, or on none; a file that declares it only on some is refused. An account
+that legitimately acts in every tenant, such as a platform operator, declares
+`all_tenants = true` instead, and is never treated as another tenant.
+
+The optional `attributes` list what the identity holds besides its role, such as a user flag
+or a claim (`attributes = ["is_verified"]`). When an endpoint requires a role and an
+attribute, `--mode auth` also sends the request as a holder of the role who lacks the
+attribute, and flags it if it succeeds.
 
 A credential is a session the run looks after. An identity may declare a `login` instead of a
 fixed token, and the run logs it in itself. Before the first request it checks every

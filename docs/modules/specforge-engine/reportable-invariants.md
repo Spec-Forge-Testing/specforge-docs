@@ -117,7 +117,7 @@ what requests drawn from every planned phase meet. `STREAK_INVARIANTS`
 (`input_induced_timeout`) is what a streak of unpoisoned timeouts becomes once a
 control request answers in time; every runner built on the stateless fuzzer
 reports it natively. `UNRESPONSIVE_INVARIANTS` (`unresponsive_endpoint`) is what
-the same streak becomes when the control times out twice at a live target; only
+the same streak becomes when the control times out three times at a live target; only
 `stateless` reports it ([Endpoints that never answer](unresponsive-endpoints.md)).
 
 | Mode · variant | `reports_natively` | `supplies` |

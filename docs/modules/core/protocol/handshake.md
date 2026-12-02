@@ -4,7 +4,7 @@
 refused `HANDSHAKE_REQUIRED`.
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol_version":"0.2.11"}}
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol_version":"0.2.12"}}
 ```
 
 The response carries the protocol version, the server's identity, what this
@@ -13,7 +13,7 @@ in, and the options a run can be asked for:
 
 ```json
 {"jsonrpc":"2.0","id":1,"result":{
-  "protocol_version":"0.2.11",
+  "protocol_version":"0.2.12",
   "server":{"name":"specforge-core","version":"…","frozen":false},
   "capabilities":{…},
   "catalog":{…},
@@ -55,6 +55,8 @@ lists it among the result's required fields.
 | `target_down_verdicts` | `{value, label}` | Every [`target_down_verdict`](vocabularies.md#target-down-verdict) |
 | `finding_states` | `{value, label}` | Every [state](vocabularies.md#finding-state) a finding is reported in: `confirmed`, `llm_suspicion`, `flaky`, `unverified`, `refuted` |
 | `unprobed_reasons` | `{value, label}` | Every [`unprobed_reason`](vocabularies.md#unprobed-reason) |
+| `tenant_probe_skips` | `{value, label}` | Every [`tenant_probe_skipped`](vocabularies.md#tenant-probe-skipped), in declaration order |
+| `untried_reasons` | `{value, label}` | Every [`unconfirmed_findings[].untried`](vocabularies.md#untried-reason) of the report document, in declaration order |
 | `hold_reasons` | `{value, label}` | Every value of [`held_back_by`](vocabularies.md#hold-reason) |
 | `exclusion_dispositions` | `{value, label}` | The core's own: every [`producer_exclusions[].disposition`](vocabularies.md#producer-exclusion-disposition), plus `aborted`, a failed contract that stopped the run |
 | `signal_causes` | `{value, label, remedy}` | The core's own: every [`run.signal_causes`](vocabularies.md#signal-causes) value, in the order they render, each with a label short enough for a verdict line and a `remedy`, one sentence on the next thing to do about it |
@@ -93,8 +95,8 @@ keys, the effects matrix and how it is derived are on
 **The core serves a range within its own series.** A client is served when its
 `protocol_version` has the core's `major.minor` and a patch between a declared
 floor and the core's own. Each part compares as a number, never as text:
-`0.1.10` is newer than `0.1.9`. This core speaks `0.2.11` and serves `0.2.0`
-up to `0.2.11`: no `0.1.x` client is served. It always answers `hello` with its
+`0.1.10` is newer than `0.1.9`. This core speaks `0.2.12` and serves `0.2.0`
+up to `0.2.12`: no `0.1.x` client is served. It always answers `hello` with its
 own version, and a frontend ignores the keys it does not know.
 
 Anything else — another series, a patch outside the range, or a
@@ -141,8 +143,117 @@ neither. See [ADR-095](../adr/protocol.md#adr-095).
 ## Changelog
 
 The report document that `fuzz`, `replay` and `run_pipeline` answer with is
-`schema_version` 1.32. The protocol's own README holds the full entry for each
+`schema_version` 1.33. The protocol's own README holds the full entry for each
 version; the lines below are the summary.
+
+- **0.2.12** — A run says what an unconfirmed finding's re-send answered and why
+  one was not retried, waits for a target that went down before leaving what it
+  found unverified, confirms a read another tenant reached, flags a password field
+  or another identity's credential a response returns, and sends some endpoints
+  again with what the run created or listed. An identity can declare attributes or
+  act in every tenant, and a `role_only` policy can require attributes. **Additive
+  on the wire, with semantic changes**: this core serves `0.2.0` up to `0.2.12`. It
+  ships with report `1.33` and the contracts kernel `0.10.0`
+  ([ADR-248](../../specforge-engine/adr/runners.md#adr-248) to
+  [ADR-251](../../specforge-engine/adr/runners.md#adr-251)).
+    - *Added:* `resend` on each entry of the report document's
+      `unconfirmed_findings`: what sending a `flaky` finding's own request again got
+      back when it did not reproduce, `{status_code, latency_ms, error}`; its
+      `summary` ends with what that re-send answered. It is not a control: `control`
+      stays `null` there ([Run detail](run-detail.md#resend)).
+    - *Added:* `untried` on each entry of the report document's
+      `unconfirmed_findings`, and `vocabulary.untried_reasons`: why an `unverified`
+      finding with neither `control` nor `resend` was not retried
+      ([`untried`](vocabularies.md#untried-reason)). `get_run` and `get_finding`
+      carry neither field, and say what they hold at the end of the `summary`.
+    - *Added:* `endpoints[].tenant_probe_skipped`, in `get_run` and the report
+      document, and `vocabulary.tenant_probe_skips`: why `auth` crossed an endpoint
+      that qualifies for the probe from another tenant without sending it,
+      [`no_tenant_pair` or `resource_unprovisioned`](vocabularies.md#tenant-probe-skipped).
+    - *Added:* `all_tenants = true` on an identity of the identities file, instead
+      of a `tenant`: a platform-wide account, never crossed as another tenant.
+      Declaring both on one identity is `IDENTITIES_INVALID`
+      ([Tenant isolation](../../specforge-engine/tenant-isolation.md#all-tenants)).
+    - *Added:* `attributes` on an identity of the identities file, a list of names
+      read trimmed, lower-cased and without one leading `is_` or `has_`; a blank or
+      repeated name is `IDENTITIES_INVALID`
+      ([core REPL reference](../../../user-guide/cli-reference.md#commands)).
+    - *Added:* `required_attributes` (`{names, grounds}`) on a contract's
+      `role_only` policy. A valid identity holding one of the roles without every
+      attribute is crossed: its success is an `access_control` finding with
+      `rule_id` `required_attribute` and `observation.expected` keys `attributes`
+      and `missing_attributes`
+      ([Execution modes](../../specforge-engine/execution-modes.md#required-attributes)).
+    - *Added:* `unprobed_reason`
+      [`required_attribute_unheld`](vocabularies.md#unprobed-reason): identities
+      hold one of the roles, but none declares every attribute the contract states.
+      Attributes a model's contract only assumes, which no identity holding a role
+      declares, are set aside and the endpoint is crossed by its roles alone.
+    - *Added:* `grounds.downgraded` `attribute_not_stated`: attributes a model's
+      `role_only` policy requires, quoted from the code and not from the operation's
+      description or summary, are `assumed`
+      ([Grounding a model's rules](../grounding.md#attributes)).
+    - *Added:* `producer_notes[].kind`
+      [`union_refinement_dropped`](vocabularies.md#producer-note-kind): what a model
+      gave a field the spec declares as a union of scalars was dropped.
+    - *Added:* `sensitive_data_exposure` flags a `format: password` field a `2xx`
+      returns (`format_password.response.<field>`) and a credential of another
+      identity a `2xx` returns its caller (`foreign_credential`); the invariant's
+      `summary` says both
+      ([Secrets in responses](../../specforge-engine/secrets-in-responses.md)).
+    - *Added:* a `stateless` run sends some endpoints again once the exploration is
+      over: a body field naming a created resource set to a value the run created,
+      and the read of one item at a key its collection's listing returned
+      ([Execution modes](../../specforge-engine/execution-modes.md#revisits)).
+    - *Added:* the HTML report says why a replay verdict is `inconclusive`, in a
+      "Why inconclusive" column.
+    - *Changed:* a read from another tenant is `confirmed` when its answer names the
+      resource, its control at another id is refused (`403`, `404` or `410`) and the
+      read, sent again, breaches again with the same status; a write stays
+      `unverified`
+      ([Tenant isolation](../../specforge-engine/tenant-isolation.md#controls)).
+    - *Changed:* a re-send answered `403` where the finding's own request got
+      neither `401` nor `403` leaves the finding `unverified`, not `flaky`
+      ([Findings](../../specforge-engine/findings.md#states)).
+    - *Changed:* a `stateless` or `performance` run cut `target_down` waits up to 30
+      seconds for the target to answer again before leaving its findings
+      unverified ([Findings](../../specforge-engine/findings.md#target-down)).
+    - *Changed:* an endpoint is `unresponsive_endpoint` once its minimal valid
+      request goes unanswered three times, each after a longer wait, within a
+      per-run wait budget
+      ([Endpoints that never answer](../../specforge-engine/unresponsive-endpoints.md#decision)).
+    - *Changed:* confirming a finding tries the members of its group taking their
+      identities in turn, and up to six of them while every miss was a re-send
+      answered with another status, where it stopped at two
+      ([Findings](../../specforge-engine/findings.md#signature)).
+    - *Changed:* in a `stateless` run, a control sent under another caller asks the
+      next valid identity, up to three, while each is refused access
+      ([Control requests](../../specforge-engine/control-requests.md#peer)).
+    - *Changed:* a comparison between two different numbers, one a float, no
+      further apart than binary arithmetic may move them leaves the rule undecided
+      ([Business rules](../../specforge-engine/business-rules.md#float-noise)).
+    - *Changed:* an unconfirmed finding's `summary` says how many times the run
+      observed it ("observed 3 times").
+    - *Changed:* a top-level request field whose schema is empty (`{}`) takes any
+      value and no longer keeps its endpoint out of the run.
+    - *Changed:* a field a schema of the endpoint declares `format: password` is
+      redacted (`***`) in a finding's reproducer and evidence, in an unconfirmed
+      finding's `observed_payload`, and in a replay's `exchange`
+      ([Findings](../../specforge-engine/findings.md#redaction)).
+    - *Fixed:* a request that died on a kept-alive connection the server had
+      already closed is sent again once, at once.
+    - *Fixed:* a `null` a request sets no longer counts among the values a
+      rejection may refuse as already taken.
+
+- **Report 1.33** — Additive; it ships with protocol `0.2.12`. Adds `resend` and
+  `untried` on each entry of `unconfirmed_findings`, `tenant_probe_skipped` on each
+  endpoint, the `unprobed_reason` value `required_attribute_unheld`, the
+  `grounds.downgraded` value `attribute_not_stated`, the `producer_notes[].kind`
+  value `union_refinement_dropped`, the `access_control` rule `required_attribute`
+  with its `expected` keys `attributes` and `missing_attributes`, and the
+  `sensitive_data_exposure` rules `format_password.response.<field>` and
+  `foreign_credential`. A finding or an endpoint stored before they were kept reads
+  `resend`, `untried` and `tenant_probe_skipped` as `null`.
 
 - **0.2.11** — A run reaches more of the API and reports what it found there more
   precisely: fields of several scalar types are fuzzed as unions, each listed

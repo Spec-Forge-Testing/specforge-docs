@@ -1253,7 +1253,7 @@ since it judges without the contract.
 
 ## ADR-240 — An authenticated resource is probed from another tenant of the same role, and a success stands unverified unless its controls refute it { #adr-240 }
 
-**Status:** accepted · Extends [ADR-222](#adr-222) · `runtime/runners/auth/tenancy.py`, `runtime/runners/auth/tenant_controls.py`, `runtime/runners/auth/crossing.py`, `runtime/runners/auth/planners.py`, `runtime/runners/auth/runner.py`, `runtime/runners/provisioning/plan.py`, `runtime/oracles/access_control.py`, `models/runtime/access.py`; core `services/finding_summary/sentences/access.py`
+**Status:** accepted · Extends [ADR-222](#adr-222) · `runtime/runners/auth/tenancy.py`, `runtime/runners/auth/tenant_rulings.py`, `runtime/runners/auth/tenant_settlement.py`, `runtime/runners/auth/crossing.py`, `runtime/runners/auth/planners.py`, `runtime/runners/auth/runner.py`, `runtime/runners/provisioning/plan.py`, `runtime/oracles/access_control.py`, `models/runtime/access.py`; core `services/finding_summary/sentences/access.py`
 
 ### Context
 
@@ -1367,3 +1367,106 @@ the seed, within the same budget. The drawn half of the phase is smaller, so a
 field with many edges is drawn less often past what was listed. A `performance`
 run, which explores through the same fuzzer, keeps its `boundary` phase drawn. The
 compiler publishes the list of the one phase `EDGE_PHASE` names, `boundary`.
+
+---
+
+## ADR-248 — A read another tenant reached is confirmed on three conditions, and a write never is { #adr-248 }
+
+**Status:** accepted · Supersedes the "never `confirmed`" of [ADR-240](#adr-240) · `runtime/runners/auth/tenant_rulings.py`, `runtime/runners/auth/tenant_ruler.py`, `runtime/runners/auth/tenant_settlement.py`, `runtime/runners/auth/judged.py`, `runtime/runners/auth/tenancy.py`, `runtime/runners/auth/crossed_callers.py`, `models/runtime/execution.py`; core `services/finding_summary/state_suffix.py`
+
+### Context
+
+A cross-tenant read that stays "to review" forever is a leak the report does not
+own. The reasons it could not be confirmed were three: an administrator may read
+across tenants by design, an endpoint may answer the same whatever the id, and a
+lookup may answer something that is not the resource. Each of them leaves a trace
+the run can test. An administrator of every tenant is someone the project knows
+and can declare; an id-blind endpoint answers its control at another id the same;
+a body that is not the resource does not hold its id.
+
+### Decision
+
+**A read is `confirmed` on three conditions, all of them.**
+
+1. Its answer names the resource: the id the run bound in the path is a value of
+   the body, at any depth, a text exactly and a number by value.
+2. The same caller, at another id, is refused: `403`, `404` or `410`. Any other
+   answer (a malformed or throttled request among them) says nothing about who may
+   have the resource.
+3. The read, sent once more as it was, gets the same status and is judged a breach
+   again.
+
+Short of any of them, the finding stays `unverified`, with the control and, when
+the re-send did not breach, the re-send as its evidence.
+
+**A write is never confirmed.** It takes no control, since the id its endpoint
+draws may name a resource the run did not create, and a second write would act on
+something the first one changed.
+
+**What confirmed rests on is declared, not inferred.** The identities file says
+which tenant each identity belongs to, so a resource one tenant's identity creates
+is that tenant's. An identity that legitimately acts in every tenant declares
+`all_tenants = true` and is never sent as another tenant. There is no opt-out per
+endpoint: a resource meant to be shared across tenants is reported the same way.
+
+### Rejected
+
+- **Keeping every success unverified.** A probe that cannot confirm the defect it
+  exists for pushes the decision to a reader who has less evidence than the run.
+- **Confirming on the control alone.** A refusal at another id shows the id
+  matters, not that the first answer was the resource; a body that names the
+  resource and a breach that repeats close both gaps.
+- **Confirming a write the same way.** Its control could change data the run did
+  not create.
+- **An opt-out per endpoint in the contract.** The contract comes from a model
+  that sees one handler, not the deployment's tenancy; the project's identities
+  file is where tenancy is declared, and `all_tenants` is the opt-out it needs.
+
+### Consequences
+
+A cross-tenant read leak is a defect, in `defects`, with its control as evidence.
+Each probed read a caller reached and whose control was refused costs one more
+request. A shared-by-design resource reads as a defect until the project declares
+the identity that may share it as `all_tenants`. An endpoint that qualifies but goes
+unprobed says why in `tenant_probe_skipped`.
+
+---
+
+## ADR-251 — An endpoint is unresponsive after three unanswered sends, each after a longer wait within a run-wide budget { #adr-251 }
+
+**Status:** accepted · Refines [ADR-233](#adr-233) · `runtime/fuzzers/stateless/streak_verdict.py`, `runtime/fuzzers/stateless/state.py`, `runtime/fuzzers/stateless/constants.py`, `models/runtime/invariant_summaries.py`; core `services/finding_summary/sentences/crash.py`
+
+### Context
+
+A server with few workers can stay busy with the run's own hung requests for longer
+than one request timeout. A second control sent after a single pause still found
+it busy, and a slow-but-alive endpoint read as one that never answers. Waiting
+longer on every endpoint, though, could stall a run whose API hangs in many places.
+
+### Decision
+
+**Three sends, each after a longer wait.** The minimal valid request is sent a
+second time after one request timeout and a third time after twice the request
+timeout. Only three timeouts at a target that still answers its liveness probe
+make the finding.
+
+**The waits are bounded.** No single wait lasts more than 30 seconds, and all of
+them, across the run, no more than 120 seconds; once that budget is spent, the
+controls left go out without a wait.
+
+**A later send that fails without timing out probes the target.** Down, the
+endpoint is `target_down`; alive, the failure judges nothing.
+
+### Rejected
+
+- **A single longer wait.** It costs the same on every endpoint and gives the API
+  one chance to drain, not two.
+- **An unbounded wait.** A run against an API that hangs everywhere would spend
+  its time waiting instead of exploring.
+
+### Consequences
+
+An endpoint that only needed time to drain is judged per input, as it should be.
+A truly hung endpoint costs up to three controls, two waits and one probe, about a
+minute with the default 10-second timeout, until the run's wait budget is spent.
+The invariant's summary says "sent three times".

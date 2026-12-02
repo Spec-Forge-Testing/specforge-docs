@@ -69,6 +69,11 @@ time a contract reaches the compiler.
 that branch (`minimum: 0.01` lands on the `number` branch of a `Decimal`), and its
 seeds land on the node. Whatever else it gives is dropped, and a refinement the
 engine would refuse leaves the specification's union as it was (`refined_union`).
+When a model's contract is adopted, what was dropped is noted: a
+`producer_notes[]` entry of kind
+[`union_refinement_dropped`](../core/protocol/vocabularies.md#producer-note-kind),
+when the type it gave names no single branch (or it gave keywords and no type), or
+the engine cannot read the union with those keywords on the branch of that type.
 
 `SchemaView.branches` and `SchemaView.declared_types` read a union in the
 compiler; `shared/union_branches.py` (`is_union`, `union_branches`,
